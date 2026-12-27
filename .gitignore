@@ -1,0 +1,11 @@
+node_modules/
+test-results/
+playwright-report/
+*-debug.log
+.firebase/
+
+# Never commit backups, exports or anything secret. This repo is public.
+*backup*.json
+*export*.json
+*.csv
+.env*

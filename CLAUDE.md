@@ -15,6 +15,7 @@ A family's record of a child's medicine, in daily use. Read `docs/SPEC.md` befor
 - Run the automated tests, and say plainly what was and wasn't tested.
 - Use made-up data in tests, screenshots and pull requests.
 - Escape anything a person typed before showing it.
+- When a decision changes behaviour, update the spec and docs/DECISIONS.md in the same pull request as the code. No pull requests for documents alone.
 - Write pull requests in plain English: what changes for the two people using it, what to check on an iPhone, and how to undo it.
 
 ## If something is unclear

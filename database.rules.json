@@ -1,0 +1,39 @@
+{
+  // For the TEST database only, until step 2 adds logins and replaces this file.
+  // Never publish this to the live project.
+  // There is no login yet, so anyone can read and write here. The checks keep
+  // out anything that is not a plain dose or medicine, so nobody can slip code
+  // into the page.
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "medtracker": {
+      ".read": true,
+      ".write": true,
+      "logs": {
+        "$n": {
+          ".validate": "newData.hasChildren(['id', 'medId', 'time'])",
+          "id": { ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9-]+$/) && newData.val().length <= 60" },
+          "medId": { ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9-]+$/) && newData.val().length <= 60" },
+          "time": { ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9][0-9]-[0-9][0-9]T[0-9:.]+Z$/)" },
+          "note": { ".validate": "newData.isString() && newData.val().length <= 2000" },
+          "backdated": { ".validate": "newData.isBoolean()" },
+          "$other": { ".validate": false }
+        }
+      },
+      "customMeds": {
+        "$n": {
+          ".validate": "newData.hasChildren(['id', 'name', 'color', 'icon'])",
+          "id": { ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9-]+$/) && newData.val().length <= 60" },
+          "name": { ".validate": "newData.isString() && newData.val().length <= 200" },
+          "color": { ".validate": "newData.isString() && newData.val().matches(/^#[0-9A-Fa-f]{6}$/)" },
+          "icon": { ".validate": "newData.isString() && newData.val().matches(/^[^<>&\"']+$/) && newData.val().length <= 20" },
+          "maxIn24h": { ".validate": "newData.isNumber()" },
+          "minHoursApart": { ".validate": "newData.isNumber()" },
+          "$other": { ".validate": false }
+        }
+      },
+      "$other": { ".validate": false }
+    }
+  }
+}

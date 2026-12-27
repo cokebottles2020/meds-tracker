@@ -1,0 +1,937 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Meds TEST">
+<title>Meds TEST</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+<!-- ============================================================
+     FIREBASE SDK — loads from Google CDN (free)
+     ============================================================ -->
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #F8F7F4;
+    --card: #FFFFFF;
+    --text: #1F2937;
+    --text-light: #6B7280;
+    --text-muted: #9CA3AF;
+    --border: #F0EDE8;
+    --calpol: #D64B8A;
+    --nurofen: #E8852E;
+    --antibiotics: #3B82C4;
+    --salbutamol: #5BA368;
+    --danger: #DC2626;
+    --warning-bg: #FEF3C7;
+    --warning-border: #F59E0B;
+    --danger-bg: #FEE2E2;
+    --safe: #16A34A;
+    --radius: 14px;
+    --radius-sm: 10px;
+    --shadow: 0 1px 4px rgba(0,0,0,0.05);
+  }
+
+  body {
+    font-family: 'DM Sans', -apple-system, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    min-height: 100dvh;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  #app {
+    max-width: 480px;
+    margin: 0 auto;
+    padding: 0 16px 100px;
+  }
+
+  /* ---- TEST LABEL (test address only) ---- */
+  .test-label {
+    position: sticky; top: 0; z-index: 50;
+    background: #1F2937; color: #FFFFFF; text-align: center;
+    font-size: 13px; font-weight: 600; padding: 8px 16px;
+    padding-top: calc(8px + env(safe-area-inset-top));
+  }
+
+  /* ---- LOADING / SETUP ---- */
+  .loading-screen {
+    display: flex; flex-direction: column; align-items: center;
+    justify-content: center; height: 100vh; height: 100dvh;
+  }
+  .loading-screen p { color: var(--text-muted); font-size: 14px; margin-top: 12px; }
+  .setup-banner {
+    background: var(--warning-bg); border: 1px solid var(--warning-border);
+    border-radius: var(--radius-sm); padding: 14px 16px; margin-top: 16px;
+    font-size: 13px; color: #92400E; line-height: 1.5;
+  }
+  .setup-banner strong { display: block; margin-bottom: 4px; }
+
+  /* ---- HEADER ---- */
+  .hero { text-align: center; padding: 28px 0 4px; }
+  .hero h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.5px; }
+  .hero p { font-size: 13px; color: var(--text-muted); margin-top: 4px; }
+  .hero .sync-dot {
+    display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+    margin-right: 4px; vertical-align: middle;
+  }
+  .hero .sync-dot.online { background: var(--safe); }
+  .hero .sync-dot.offline { background: var(--danger); }
+
+  .sub-header {
+    display: flex; align-items: center; gap: 10px; padding: 20px 0 8px;
+  }
+  .back-btn {
+    background: none; border: none; font-size: 16px; color: var(--text-light);
+    cursor: pointer; padding: 4px 8px;
+  }
+  .sub-header h2 { font-size: 20px; font-weight: 700; }
+
+  /* ---- QUICK GRID ---- */
+  .quick-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px;
+  }
+  .quick-card {
+    background: var(--card); border-radius: var(--radius);
+    padding: 14px; text-align: left; border: 1px solid var(--border);
+    cursor: pointer; display: flex; flex-direction: column; gap: 6px;
+    box-shadow: var(--shadow); border-top: 3px solid var(--text-muted);
+    -webkit-tap-highlight-color: transparent;
+    transition: transform 0.1s;
+  }
+  .quick-card:active { transform: scale(0.97); }
+  .quick-top { display: flex; align-items: center; gap: 8px; }
+  .quick-top .icon { font-size: 20px; }
+  .quick-top .name { font-size: 15px; font-weight: 600; }
+  .quick-last { font-size: 12px; color: var(--text-muted); }
+  .dose-bar-wrap {
+    position: relative; height: 6px; background: var(--border);
+    border-radius: 3px; margin-top: 4px; overflow: hidden;
+  }
+  .dose-bar {
+    position: absolute; top: 0; left: 0; height: 100%;
+    border-radius: 3px; transition: width 0.3s;
+  }
+  .dose-bar-label {
+    font-size: 10px; color: var(--text-muted); margin-top: 8px; display: block;
+  }
+  .quick-wait { font-size: 11px; color: #D97706; margin-top: 2px; }
+  .countdown-banner {
+    display: flex; align-items: center; gap: 8px;
+    padding: 12px 14px; border-radius: var(--radius-sm);
+    background: linear-gradient(135deg, #EEF2FF, #F0F9FF);
+    border: 1px solid #C7D2FE; margin-top: 12px;
+  }
+  .countdown-banner .cd-icon { font-size: 20px; flex-shrink: 0; }
+  .countdown-banner .cd-body { flex: 1; }
+  .countdown-banner .cd-label { font-size: 11px; color: var(--text-light); text-transform: uppercase; letter-spacing: 0.3px; }
+  .countdown-banner .cd-time { font-size: 20px; font-weight: 700; color: #4338CA; margin-top: 2px; }
+  .countdown-banner .cd-clock { font-size: 12px; color: var(--text-muted); margin-top: 1px; }
+  .quick-countdown {
+    font-size: 11px; color: #4338CA; font-weight: 600; margin-top: 2px;
+    background: #EEF2FF; padding: 2px 6px; border-radius: 4px; display: inline-block;
+  }
+
+  .add-med-btn {
+    background: var(--card); border-radius: var(--radius);
+    padding: 14px; border: 2px dashed var(--border); cursor: pointer;
+    display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 2px;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .add-med-btn span:first-child { font-size: 24px; color: var(--text-muted); }
+  .add-med-btn span:last-child { font-size: 12px; color: var(--text-muted); }
+
+  /* ---- LOG DOSE VIEW ---- */
+  .log-card {
+    background: var(--card); border-radius: var(--radius);
+    padding: 20px; margin-top: 16px; box-shadow: var(--shadow);
+    border-left: 4px solid var(--text-muted);
+  }
+  .log-card .med-icon { font-size: 32px; }
+  .log-card .med-name { font-size: 22px; font-weight: 700; margin: 8px 0; }
+
+  .safety-row {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 8px 0; border-bottom: 1px solid var(--border);
+  }
+  .safety-row .label { font-size: 14px; color: var(--text-light); }
+  .safety-row .value { font-size: 14px; font-weight: 600; }
+
+  .warning-banner {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 12px; border-radius: var(--radius-sm);
+    border: 1px solid; margin-top: 12px;
+  }
+  .warning-banner .warn-icon { font-size: 18px; flex-shrink: 0; }
+  .warning-banner .warn-text { font-size: 13px; font-weight: 600; }
+
+  .field-group { margin-top: 14px; }
+  .field-label {
+    font-size: 12px; font-weight: 600; color: var(--text-light);
+    text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;
+  }
+  .text-input, .datetime-input {
+    width: 100%; padding: 10px 12px; border: 1px solid var(--border);
+    border-radius: 8px; font-size: 15px; font-family: 'DM Sans', sans-serif;
+    outline: none; background: var(--card); color: var(--text);
+    -webkit-appearance: none;
+  }
+  .text-input:focus, .datetime-input:focus { border-color: var(--text-muted); }
+
+  .log-btn {
+    width: 100%; padding: 14px; border: none; border-radius: var(--radius-sm);
+    color: #fff; font-size: 16px; font-weight: 600; margin-top: 16px;
+    cursor: pointer; font-family: 'DM Sans', sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    transition: opacity 0.15s;
+  }
+  .log-btn:active { opacity: 0.85; }
+  .log-btn.disabled { background: #9CA3AF !important; cursor: not-allowed; }
+  .override-note {
+    font-size: 11px; color: var(--text-muted); text-align: center; margin-top: 6px;
+  }
+
+  /* ---- HISTORY ---- */
+  .history-section { margin-top: 28px; }
+  .history-title { font-size: 18px; font-weight: 700; margin-bottom: 12px; }
+  .empty-text {
+    font-size: 14px; color: var(--text-muted); text-align: center; padding: 20px 0;
+  }
+  .day-label {
+    font-size: 12px; font-weight: 600; color: var(--text-muted);
+    text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px;
+    margin-top: 16px;
+  }
+  .log-row {
+    display: flex; align-items: center; gap: 10px; background: var(--card);
+    padding: 10px 12px; border-radius: var(--radius-sm); margin-bottom: 6px;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+  }
+  .log-dot {
+    width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
+  }
+  .log-info { flex: 1; min-width: 0; }
+  .log-top-row { display: flex; justify-content: space-between; align-items: center; }
+  .log-med-name { font-size: 14px; font-weight: 600; }
+  .log-time { font-size: 13px; color: var(--text-light); font-variant-numeric: tabular-nums; }
+  .log-note { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+  .log-backdated {
+    font-size: 10px; color: var(--warning-border); font-style: italic; margin-top: 1px;
+  }
+  .del-btn {
+    background: none; border: none; font-size: 18px; color: #D1D5DB;
+    cursor: pointer; padding: 4px 8px; -webkit-tap-highlight-color: transparent;
+  }
+  .confirm-wrap { display: flex; gap: 4px; }
+  .confirm-yes {
+    background: var(--danger-bg); border: none; color: var(--danger);
+    font-size: 12px; border-radius: 6px; padding: 4px 10px; cursor: pointer;
+    font-weight: 600;
+  }
+  .confirm-no {
+    background: var(--border); border: none; color: var(--text-light);
+    font-size: 12px; border-radius: 6px; padding: 4px 10px; cursor: pointer;
+  }
+
+  /* ---- MODAL ---- */
+  .modal-overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.4);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 100; padding: 20px;
+  }
+  .modal {
+    background: var(--card); border-radius: 16px; padding: 24px;
+    width: 100%; max-width: 360px;
+  }
+  .modal h3 { font-size: 18px; font-weight: 700; margin-bottom: 12px; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+  .cancel-btn {
+    background: var(--border); border: none; color: var(--text-light);
+    font-size: 14px; border-radius: 8px; padding: 10px 20px; cursor: pointer;
+    font-family: 'DM Sans', sans-serif;
+  }
+  .add-btn {
+    background: var(--salbutamol); border: none; color: #fff;
+    font-size: 14px; border-radius: 8px; padding: 10px 20px; cursor: pointer;
+    font-family: 'DM Sans', sans-serif; font-weight: 600;
+  }
+
+  /* ---- NOW BUTTON ---- */
+  .now-btn {
+    background: var(--border); border: none; color: var(--text-light);
+    font-size: 12px; border-radius: 6px; padding: 4px 10px; cursor: pointer;
+    font-weight: 600; margin-left: 8px; vertical-align: middle;
+    font-family: 'DM Sans', sans-serif;
+  }
+
+  /* ---- ANIMATIONS ---- */
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+  .fade-in { animation: fadeIn 0.25s ease-out; }
+</style>
+</head>
+<body>
+
+<div class="test-label" id="testLabel">TEST: made-up doses only</div>
+
+<div id="app">
+  <div class="loading-screen"><p>Loading…</p></div>
+</div>
+
+<script>
+// ===========================================================================
+//  TEST ADDRESS
+//  This page uses the separate test database. It must never point at the live
+//  one. Phone storage has its own name too, because this page and the live app
+//  share one web address. tests/separation.spec.js checks both.
+// ===========================================================================
+const FIREBASE_CONFIG = {
+  apiKey:            "YOUR_API_KEY",
+  authDomain:        "",
+  databaseURL:       "",
+  projectId:         "",
+  storageBucket:     "",
+  messagingSenderId: "",
+  appId:             ""
+};
+const STORAGE_NAME = "medtracker-test";
+// ===========================================================================
+
+// ---- Detect mode ----
+const isFirebaseConfigured = FIREBASE_CONFIG.apiKey !== "YOUR_API_KEY";
+let db = null;
+
+if (isFirebaseConfigured) {
+  try {
+    firebase.initializeApp(FIREBASE_CONFIG);
+    db = firebase.database();
+  } catch (e) {
+    console.error("Firebase init failed:", e);
+    db = null;
+  }
+}
+
+// ---- Default medications ----
+const DEFAULT_MEDS = [
+  { id: "calpol",      name: "Calpol",       color: "#D64B8A", icon: "💊", maxIn24h: 4, minHoursApart: 4   },
+  { id: "nurofen",     name: "Nurofen",      color: "#E8852E", icon: "💊", maxIn24h: 3, minHoursApart: 6   },
+  { id: "antibiotics", name: "Antibiotics",  color: "#3B82C4", icon: "💉", maxIn24h: null, minHoursApart: null },
+  { id: "salbutamol",  name: "Salbutamol",   color: "#5BA368", icon: "🫁", maxIn24h: null, minHoursApart: null },
+];
+
+const CUSTOM_COLORS = ["#8B5CF6","#EC4899","#14B8A6","#F59E0B","#6366F1","#EF4444","#06B6D4","#84CC16"];
+
+// ---- App state ----
+let state = {
+  logs: [],
+  customMeds: [],
+  view: "home",          // home | log
+  selectedMedId: null,
+  doseNote: "",
+  doseTime: "",
+  confirmDeleteId: null,
+  showAddMed: false,
+  newMedName: "",
+  newMedMax: "",
+  newMedInterval: "",
+  firebaseConnected: false,
+};
+
+function allMeds() {
+  return [...DEFAULT_MEDS, ...state.customMeds];
+}
+
+// ---- Persistence: Firebase or localStorage ----
+//
+// Each change (add a dose, delete a dose, add a medicine) is sent on its own and
+// merged into whatever the database holds at that moment. The whole history is
+// never overwritten. Changes wait in this phone's outbox until they are confirmed,
+// so a dose logged with no signal is kept and sent later. Data format is unchanged.
+const OUTBOX_KEY = STORAGE_NAME + "-outbox";
+let outbox = [];
+try { outbox = JSON.parse(localStorage.getItem(OUTBOX_KEY)) || []; } catch (e) { outbox = []; }
+let sending = false;
+
+function storeOutbox() {
+  try { localStorage.setItem(OUTBOX_KEY, JSON.stringify(outbox)); } catch (e) { console.error(e); }
+}
+
+const toList = v => Object.values(v || {}).filter(Boolean);
+
+// Applies one change to a copy of the data. Safe to apply twice.
+function applyChange(data, change) {
+  const out = Object.assign({}, data, { logs: toList(data && data.logs), customMeds: toList(data && data.customMeds) });
+  if (change.type === "addLog" && !out.logs.some(l => l.id === change.log.id)) {
+    out.logs.push(change.log);
+    out.logs.sort((a, b) => new Date(b.time) - new Date(a.time));
+  }
+  if (change.type === "deleteLog") out.logs = out.logs.filter(l => l.id !== change.id);
+  if (change.type === "addMed" && !out.customMeds.some(m => m.id === change.med.id)) out.customMeds.push(change.med);
+  return out;
+}
+
+function showData(data) {
+  const shown = outbox.reduce(applyChange, applyChange(data, {}));
+  state.logs = shown.logs;
+  state.customMeds = shown.customMeds;
+}
+
+function saveChange(change) {
+  showDataChange(change);
+  if (!db) {
+    localStorage.setItem(STORAGE_NAME, JSON.stringify({ logs: state.logs, customMeds: state.customMeds }));
+    return;
+  }
+  outbox.push(Object.assign({ queuedAt: Date.now() }, change));
+  storeOutbox();
+  sendOutbox();
+}
+
+function showDataChange(change) {
+  const next = applyChange({ logs: state.logs, customMeds: state.customMeds }, change);
+  state.logs = next.logs;
+  state.customMeds = next.customMeds;
+}
+
+// Sends waiting changes one at a time, oldest first. Anything that fails stays
+// in the outbox and is tried again.
+async function sendOutbox() {
+  if (!db || sending) return;
+  sending = true;
+  try {
+    while (outbox.length) {
+      const change = outbox[0];
+      const result = await db.ref("medtracker").transaction(current => applyChange(current, change), undefined, false);
+      if (!result.committed) break;
+      outbox.shift();
+      storeOutbox();
+      render();
+    }
+  } catch (e) {
+    console.error("Save failed, will retry:", e);
+  }
+  sending = false;
+}
+
+function loadDataLocal() {
+  try {
+    const raw = localStorage.getItem(STORAGE_NAME);
+    if (raw) {
+      const d = JSON.parse(raw);
+      state.logs = d.logs || [];
+      state.customMeds = d.customMeds || [];
+    }
+  } catch(e) { console.error(e); }
+}
+
+function initFirebaseListener() {
+  if (!db) return;
+  db.ref("medtracker").on("value", (snapshot) => {
+    const d = snapshot.val();
+    if (d) showData(d);
+    state.firebaseConnected = true;
+    render();
+  }, (err) => {
+    console.error("Firebase read error:", err);
+    state.firebaseConnected = false;
+    loadDataLocal();
+    render();
+  });
+
+  // Connection status
+  db.ref(".info/connected").on("value", (snap) => {
+    state.firebaseConnected = snap.val() === true;
+    if (state.firebaseConnected) sendOutbox();
+    render();
+  });
+}
+
+// ---- Helpers ----
+function formatTime(iso) {
+  return new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+}
+
+function formatDate(iso) {
+  const d = new Date(iso);
+  const today = new Date();
+  const yesterday = new Date(today); yesterday.setDate(yesterday.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return "Today";
+  if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+}
+
+function toLocalDatetime(date) {
+  const d = date || new Date();
+  const off = d.getTimezoneOffset();
+  const local = new Date(d.getTime() - off * 60000);
+  return local.toISOString().slice(0, 16);
+}
+
+function dosesInLast24h(medId) {
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+  return state.logs.filter(l => l.medId === medId && new Date(l.time).getTime() > cutoff);
+}
+
+function getLastDose(medId) {
+  return state.logs
+    .filter(l => l.medId === medId)
+    .sort((a, b) => new Date(b.time) - new Date(a.time))[0] || null;
+}
+
+function timeSince(iso) {
+  const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+  if (mins < 0) return "upcoming";
+  if (mins < 1) return "just now";
+  if (mins < 60) return mins + "m ago";
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  if (hrs < 24) return hrs + "h " + rem + "m ago";
+  const days = Math.floor(hrs / 24);
+  return days + "d " + (hrs % 24) + "h ago";
+}
+
+function timeUntilSafe(lastTime, minHours) {
+  if (!lastTime || !minHours) return null;
+  const safeAt = new Date(lastTime).getTime() + minHours * 3600000;
+  const remaining = safeAt - Date.now();
+  if (remaining <= 0) return null;
+  const hrs = Math.floor(remaining / 3600000);
+  const mins = Math.floor((remaining % 3600000) / 60000);
+  return hrs + "h " + mins + "m";
+}
+
+// Returns { text: "Xh Xm", timestamp: Date } for when next dose is allowed,
+// considering BOTH the 24h max-dose window AND the min-hours-apart gap.
+// Returns null if dosing is currently allowed.
+function nextDoseCountdown(medId) {
+  const med = allMeds().find(m => m.id === medId);
+  if (!med) return null;
+
+  const recent = dosesInLast24h(medId);
+  const last = getLastDose(medId);
+  let constraints = [];
+
+  // Constraint 1: min hours apart from last dose
+  if (last && med.minHoursApart) {
+    const gapClear = new Date(last.time).getTime() + med.minHoursApart * 3600000;
+    if (gapClear > Date.now()) constraints.push(gapClear);
+  }
+
+  // Constraint 2: 24h rolling window — oldest dose falls off
+  if (med.maxIn24h && recent.length >= med.maxIn24h) {
+    const sorted = recent.sort((a, b) => new Date(a.time) - new Date(b.time));
+    const oldest = sorted[0];
+    const slotOpens = new Date(oldest.time).getTime() + 24 * 3600000;
+    if (slotOpens > Date.now()) constraints.push(slotOpens);
+  }
+
+  if (constraints.length === 0) return null;
+
+  // Next dose is allowed when ALL constraints have cleared (i.e. the latest one)
+  const allowedAt = Math.max(...constraints);
+  const remaining = allowedAt - Date.now();
+  if (remaining <= 0) return null;
+
+  const hrs = Math.floor(remaining / 3600000);
+  const mins = Math.floor((remaining % 3600000) / 60000);
+  const timeStr = hrs > 0 ? hrs + "h " + mins + "m" : mins + "m";
+  const clockStr = new Date(allowedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+
+  return { text: timeStr, clock: clockStr };
+}
+
+function escHtml(s) {
+  const div = document.createElement("div");
+  div.textContent = s;
+  return div.innerHTML;
+}
+
+// ---- Actions ----
+function logDose() {
+  const time = state.doseTime ? new Date(state.doseTime).toISOString() : new Date().toISOString();
+  const isBackdated = state.doseTime && Math.abs(new Date(state.doseTime).getTime() - Date.now()) > 120000;
+  const entry = {
+    id: Date.now().toString() + Math.random().toString(36).slice(2, 6),
+    medId: state.selectedMedId,
+    time: time,
+    note: state.doseNote.trim(),
+    backdated: isBackdated || false,
+  };
+  saveChange({ type: "addLog", log: entry });
+  state.doseNote = "";
+  state.doseTime = "";
+  state.selectedMedId = null;
+  state.view = "home";
+  render();
+}
+
+function deleteLog(id) {
+  state.confirmDeleteId = null;
+  saveChange({ type: "deleteLog", id: id });
+  render();
+}
+
+function addCustomMed() {
+  const name = state.newMedName.trim();
+  if (!name) return;
+  const med = {
+    id: "custom-" + Date.now(),
+    name: name,
+    color: CUSTOM_COLORS[state.customMeds.length % CUSTOM_COLORS.length],
+    icon: "💊",
+    maxIn24h: state.newMedMax ? parseInt(state.newMedMax) : null,
+    minHoursApart: state.newMedInterval ? parseInt(state.newMedInterval) : null,
+  };
+  saveChange({ type: "addMed", med: med });
+  state.newMedName = "";
+  state.newMedMax = "";
+  state.newMedInterval = "";
+  state.showAddMed = false;
+  render();
+}
+
+// ---- Render ----
+function render() {
+  const app = document.getElementById("app");
+  if (state.view === "log" && state.selectedMedId) {
+    app.innerHTML = renderLogView();
+  } else {
+    app.innerHTML = renderHomeView();
+  }
+  attachEvents();
+}
+
+function renderHomeView() {
+  const meds = allMeds();
+  const isOnline = db && state.firebaseConnected;
+  // Only mention waiting changes when they are really held up, not during a normal save.
+  const heldUp = db && outbox.length && (!state.firebaseConnected || Date.now() - outbox[0].queuedAt > 5000);
+  const waiting = heldUp ? ` · ${outbox.length} waiting to save` : "";
+  const modeLabel = db
+    ? (isOnline ? '<span class="sync-dot online"></span> Synced' : '<span class="sync-dot offline"></span> Reconnecting…')
+    : '<span class="sync-dot offline"></span> Offline mode';
+
+  let quickCards = meds.map(med => {
+    const last = getLastDose(med.id);
+    const recent = dosesInLast24h(med.id);
+    const atMax = med.maxIn24h && recent.length >= med.maxIn24h;
+    const countdown = nextDoseCountdown(med.id);
+    const pct = med.maxIn24h ? Math.min(100, (recent.length / med.maxIn24h) * 100) : 0;
+    const barColor = atMax ? "var(--danger)" : med.color;
+
+    return `
+      <button class="quick-card" data-med="${med.id}" style="border-top-color: ${med.color}">
+        <div class="quick-top">
+          <span class="icon">${med.icon}</span>
+          <span class="name" style="color: ${med.color}">${escHtml(med.name)}</span>
+        </div>
+        <span class="quick-last">${last ? timeSince(last.time) : "No doses logged"}</span>
+        ${med.maxIn24h ? `
+          <div class="dose-bar-wrap">
+            <div class="dose-bar" style="width: ${pct}%; background: ${barColor}"></div>
+          </div>
+          <span class="dose-bar-label">${recent.length}/${med.maxIn24h} in 24h</span>
+        ` : ""}
+        ${countdown ? `<span class="quick-countdown">Next dose in ${countdown.text} (${countdown.clock})</span>` : ""}
+      </button>
+    `;
+  }).join("");
+
+  quickCards += `
+    <button class="add-med-btn" id="addMedBtn">
+      <span>+</span><span>Add med</span>
+    </button>
+  `;
+
+  // History
+  const grouped = {};
+  state.logs.forEach(log => {
+    const key = new Date(log.time).toDateString();
+    if (!grouped[key]) grouped[key] = [];
+    grouped[key].push(log);
+  });
+  const sortedDays = Object.keys(grouped).sort((a, b) => new Date(b) - new Date(a));
+
+  let historyHtml = "";
+  if (sortedDays.length === 0) {
+    historyHtml = '<p class="empty-text">No doses logged yet. Tap a medication above to get started.</p>';
+  } else {
+    sortedDays.forEach(day => {
+      historyHtml += `<div class="day-label">${formatDate(grouped[day][0].time)}</div>`;
+      grouped[day].sort((a, b) => new Date(b.time) - new Date(a.time)).forEach(log => {
+        const med = allMeds().find(m => m.id === log.medId) || { name: log.medId, color: "#888", icon: "💊" };
+        const deleteCol = state.confirmDeleteId === log.id
+          ? `<div class="confirm-wrap">
+               <button class="confirm-yes" data-delete-confirm="${log.id}">Delete</button>
+               <button class="confirm-no" data-delete-cancel>Keep</button>
+             </div>`
+          : `<button class="del-btn" data-delete="${log.id}">×</button>`;
+
+        historyHtml += `
+          <div class="log-row">
+            <div class="log-dot" style="background: ${med.color}"></div>
+            <div class="log-info">
+              <div class="log-top-row">
+                <span class="log-med-name">${escHtml(med.name)}</span>
+                <span class="log-time">${formatTime(log.time)}</span>
+              </div>
+              ${log.note ? `<span class="log-note">${escHtml(log.note)}</span>` : ""}
+              ${log.backdated ? `<span class="log-backdated">⏪ Backdated</span>` : ""}
+            </div>
+            ${deleteCol}
+          </div>
+        `;
+      });
+    });
+  }
+
+  // Add med modal
+  let modalHtml = "";
+  if (state.showAddMed) {
+    modalHtml = `
+      <div class="modal-overlay" id="modalOverlay">
+        <div class="modal fade-in">
+          <h3>Add Medication</h3>
+          <div class="field-group">
+            <input class="text-input" id="newMedName" placeholder="Medication name" value="${escHtml(state.newMedName)}">
+          </div>
+          <div class="field-group">
+            <input class="text-input" id="newMedMax" type="number" inputmode="numeric" placeholder="Max doses in 24h (optional)" value="${escHtml(state.newMedMax)}">
+          </div>
+          <div class="field-group">
+            <input class="text-input" id="newMedInterval" type="number" inputmode="numeric" placeholder="Min hours between doses (optional)" value="${escHtml(state.newMedInterval)}">
+          </div>
+          <div class="modal-actions">
+            <button class="cancel-btn" id="cancelAddMed">Cancel</button>
+            <button class="add-btn" id="confirmAddMed">Add</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  let setupBanner = "";
+  if (!db) {
+    setupBanner = `
+      <div class="setup-banner">
+        <strong>📴 Running in offline mode</strong>
+        Data is saved on this device only. To sync between phones, follow the Firebase setup instructions.
+      </div>
+    `;
+  }
+
+  return `
+    <div class="hero">
+      <h1>Meds Tracker</h1>
+      <p>${modeLabel}${waiting}</p>
+    </div>
+    ${setupBanner}
+    <div class="quick-grid">${quickCards}</div>
+    <div class="history-section">
+      <h2 class="history-title">History</h2>
+      ${historyHtml}
+    </div>
+    ${modalHtml}
+  `;
+}
+
+function renderLogView() {
+  const med = allMeds().find(m => m.id === state.selectedMedId);
+  if (!med) { state.view = "home"; return renderHomeView(); }
+
+  const recent = dosesInLast24h(med.id);
+  const last = getLastDose(med.id);
+  const wait = last ? timeUntilSafe(last.time, med.minHoursApart) : null;
+  const atMax = med.maxIn24h && recent.length >= med.maxIn24h;
+  const countdown = nextDoseCountdown(med.id);
+
+  const nowStr = toLocalDatetime();
+
+  let safetyHtml = "";
+  if (med.maxIn24h) {
+    const countColor = atMax ? "var(--danger)" : "var(--safe)";
+    safetyHtml += `
+      <div class="safety-row">
+        <span class="label">Doses in last 24h</span>
+        <span class="value" style="color: ${countColor}">${recent.length} / ${med.maxIn24h}</span>
+      </div>
+    `;
+  }
+  if (last) {
+    safetyHtml += `
+      <div class="safety-row">
+        <span class="label">Last dose</span>
+        <span class="value">${timeSince(last.time)}</span>
+      </div>
+    `;
+  }
+
+  let warningHtml = "";
+  // Show countdown banner when there's any restriction active
+  if (countdown) {
+    warningHtml += `
+      <div class="countdown-banner">
+        <span class="cd-icon">⏱️</span>
+        <div class="cd-body">
+          <div class="cd-label">Next dose allowed in</div>
+          <div class="cd-time">${countdown.text}</div>
+          <div class="cd-clock">at ${countdown.clock}</div>
+        </div>
+      </div>
+    `;
+  }
+  if (wait && !atMax) {
+    warningHtml += `
+      <div class="warning-banner" style="background: var(--warning-bg); border-color: var(--warning-border);">
+        <span class="warn-icon">⏳</span>
+        <span class="warn-text" style="color: #92400E;">Minimum ${med.minHoursApart}h gap not yet reached</span>
+      </div>
+    `;
+  }
+  if (atMax) {
+    warningHtml += `
+      <div class="warning-banner" style="background: var(--danger-bg); border-color: var(--danger);">
+        <span class="warn-icon">⚠️</span>
+        <span class="warn-text" style="color: #991B1B;">Maximum doses reached in 24 hours</span>
+      </div>
+    `;
+  }
+
+  const hasRestriction = !!countdown;
+  const btnClass = hasRestriction ? "log-btn disabled" : "log-btn";
+  const btnLabel = atMax
+    ? "Max Reached — Log Anyway"
+    : (countdown ? "Too Soon — Log Anyway" : "Log " + escHtml(med.name) + " Now");
+
+  return `
+    <div class="sub-header fade-in">
+      <button class="back-btn" id="backBtn">← Back</button>
+      <h2>Log ${escHtml(med.name)}</h2>
+    </div>
+    <div class="log-card fade-in" style="border-left-color: ${med.color}">
+      <div class="med-icon">${med.icon}</div>
+      <div class="med-name" style="color: ${med.color}">${escHtml(med.name)}</div>
+      ${safetyHtml}
+      ${warningHtml}
+
+      <div class="field-group">
+        <div class="field-label">When
+          <button class="now-btn" id="setNowBtn">Now</button>
+        </div>
+        <input class="datetime-input" type="datetime-local" id="doseTimeInput" value="${state.doseTime || nowStr}">
+      </div>
+
+      <div class="field-group">
+        <div class="field-label">Note (optional)</div>
+        <input class="text-input" id="doseNoteInput" placeholder="e.g. 5ml, 2 puffs, 250mg" value="${escHtml(state.doseNote)}">
+      </div>
+
+      <button class="${btnClass}" id="logDoseBtn" style="background: ${med.color}">${btnLabel}</button>
+      ${hasRestriction ? '<p class="override-note">You can still log if advised by a doctor</p>' : ""}
+    </div>
+  `;
+}
+
+// ---- Event binding ----
+function attachEvents() {
+  // Quick cards → go to log view
+  document.querySelectorAll(".quick-card").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.selectedMedId = btn.dataset.med;
+      state.doseTime = "";
+      state.doseNote = "";
+      state.view = "log";
+      render();
+    });
+  });
+
+  // Back button
+  const backBtn = document.getElementById("backBtn");
+  if (backBtn) backBtn.addEventListener("click", () => { state.view = "home"; render(); });
+
+  // Set Now button
+  const nowBtn = document.getElementById("setNowBtn");
+  if (nowBtn) nowBtn.addEventListener("click", () => {
+    const input = document.getElementById("doseTimeInput");
+    if (input) { input.value = toLocalDatetime(); state.doseTime = ""; }
+  });
+
+  // Dose time input
+  const timeInput = document.getElementById("doseTimeInput");
+  if (timeInput) timeInput.addEventListener("change", (e) => { state.doseTime = e.target.value; });
+
+  // Dose note input
+  const noteInput = document.getElementById("doseNoteInput");
+  if (noteInput) noteInput.addEventListener("input", (e) => { state.doseNote = e.target.value; });
+
+  // Log dose button
+  const logBtn = document.getElementById("logDoseBtn");
+  if (logBtn) logBtn.addEventListener("click", logDose);
+
+  // Add med button
+  const addMedBtn = document.getElementById("addMedBtn");
+  if (addMedBtn) addMedBtn.addEventListener("click", () => { state.showAddMed = true; render(); });
+
+  // Cancel add med
+  const cancelBtn = document.getElementById("cancelAddMed");
+  if (cancelBtn) cancelBtn.addEventListener("click", () => { state.showAddMed = false; render(); });
+
+  // Modal overlay tap to close
+  const overlay = document.getElementById("modalOverlay");
+  if (overlay) overlay.addEventListener("click", (e) => {
+    if (e.target === overlay) { state.showAddMed = false; render(); }
+  });
+
+  // Confirm add med
+  const confirmBtn = document.getElementById("confirmAddMed");
+  if (confirmBtn) confirmBtn.addEventListener("click", () => {
+    state.newMedName = (document.getElementById("newMedName") || {}).value || "";
+    state.newMedMax = (document.getElementById("newMedMax") || {}).value || "";
+    state.newMedInterval = (document.getElementById("newMedInterval") || {}).value || "";
+    addCustomMed();
+  });
+
+  // New med inputs sync
+  const nmName = document.getElementById("newMedName");
+  if (nmName) nmName.addEventListener("input", (e) => { state.newMedName = e.target.value; });
+  const nmMax = document.getElementById("newMedMax");
+  if (nmMax) nmMax.addEventListener("input", (e) => { state.newMedMax = e.target.value; });
+  const nmInt = document.getElementById("newMedInterval");
+  if (nmInt) nmInt.addEventListener("input", (e) => { state.newMedInterval = e.target.value; });
+
+  // Delete buttons
+  document.querySelectorAll("[data-delete]").forEach(btn => {
+    btn.addEventListener("click", () => { state.confirmDeleteId = btn.dataset.delete; render(); });
+  });
+  document.querySelectorAll("[data-delete-confirm]").forEach(btn => {
+    btn.addEventListener("click", () => { deleteLog(btn.dataset.deleteConfirm); });
+  });
+  document.querySelectorAll("[data-delete-cancel]").forEach(btn => {
+    btn.addEventListener("click", () => { state.confirmDeleteId = null; render(); });
+  });
+}
+
+// ---- Refresh timers every 15s ----
+setInterval(() => { render(); sendOutbox(); }, 15000);
+
+// ---- Init ----
+if (db) {
+  showData(null);
+  initFirebaseListener();
+} else {
+  loadDataLocal();
+}
+render();
+</script>
+</body>
+</html>
