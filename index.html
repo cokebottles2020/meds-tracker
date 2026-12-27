@@ -381,7 +381,7 @@ function saveChange(change) {
     localStorage.setItem("medtracker", JSON.stringify({ logs: state.logs, customMeds: state.customMeds }));
     return;
   }
-  outbox.push(change);
+  outbox.push(Object.assign({ queuedAt: Date.now() }, change));
   storeOutbox();
   sendOutbox();
 }
@@ -603,7 +603,9 @@ function render() {
 function renderHomeView() {
   const meds = allMeds();
   const isOnline = db && state.firebaseConnected;
-  const waiting = db && outbox.length ? ` · ${outbox.length} waiting to save` : "";
+  // Only mention waiting changes when they are really held up, not during a normal save.
+  const heldUp = db && outbox.length && (!state.firebaseConnected || Date.now() - outbox[0].queuedAt > 5000);
+  const waiting = heldUp ? ` · ${outbox.length} waiting to save` : "";
   const modeLabel = db
     ? (isOnline ? '<span class="sync-dot online"></span> Synced' : '<span class="sync-dot offline"></span> Reconnecting…')
     : '<span class="sync-dot offline"></span> Offline mode';
