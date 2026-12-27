@@ -341,13 +341,75 @@ function allMeds() {
 }
 
 // ---- Persistence: Firebase or localStorage ----
-function saveData() {
-  const payload = { logs: state.logs, customMeds: state.customMeds };
-  if (db) {
-    db.ref("medtracker").set(payload).catch(e => console.error("Save failed:", e));
-  } else {
-    localStorage.setItem("medtracker", JSON.stringify(payload));
+//
+// Each change (add a dose, delete a dose, add a medicine) is sent on its own and
+// merged into whatever the database holds at that moment. The whole history is
+// never overwritten. Changes wait in this phone's outbox until they are confirmed,
+// so a dose logged with no signal is kept and sent later. Data format is unchanged.
+const OUTBOX_KEY = "medtracker-outbox";
+let outbox = [];
+try { outbox = JSON.parse(localStorage.getItem(OUTBOX_KEY)) || []; } catch (e) { outbox = []; }
+let sending = false;
+
+function storeOutbox() {
+  try { localStorage.setItem(OUTBOX_KEY, JSON.stringify(outbox)); } catch (e) { console.error(e); }
+}
+
+const toList = v => Object.values(v || {}).filter(Boolean);
+
+// Applies one change to a copy of the data. Safe to apply twice.
+function applyChange(data, change) {
+  const out = Object.assign({}, data, { logs: toList(data && data.logs), customMeds: toList(data && data.customMeds) });
+  if (change.type === "addLog" && !out.logs.some(l => l.id === change.log.id)) {
+    out.logs.push(change.log);
+    out.logs.sort((a, b) => new Date(b.time) - new Date(a.time));
   }
+  if (change.type === "deleteLog") out.logs = out.logs.filter(l => l.id !== change.id);
+  if (change.type === "addMed" && !out.customMeds.some(m => m.id === change.med.id)) out.customMeds.push(change.med);
+  return out;
+}
+
+function showData(data) {
+  const shown = outbox.reduce(applyChange, applyChange(data, {}));
+  state.logs = shown.logs;
+  state.customMeds = shown.customMeds;
+}
+
+function saveChange(change) {
+  showDataChange(change);
+  if (!db) {
+    localStorage.setItem("medtracker", JSON.stringify({ logs: state.logs, customMeds: state.customMeds }));
+    return;
+  }
+  outbox.push(Object.assign({ queuedAt: Date.now() }, change));
+  storeOutbox();
+  sendOutbox();
+}
+
+function showDataChange(change) {
+  const next = applyChange({ logs: state.logs, customMeds: state.customMeds }, change);
+  state.logs = next.logs;
+  state.customMeds = next.customMeds;
+}
+
+// Sends waiting changes one at a time, oldest first. Anything that fails stays
+// in the outbox and is tried again.
+async function sendOutbox() {
+  if (!db || sending) return;
+  sending = true;
+  try {
+    while (outbox.length) {
+      const change = outbox[0];
+      const result = await db.ref("medtracker").transaction(current => applyChange(current, change), undefined, false);
+      if (!result.committed) break;
+      outbox.shift();
+      storeOutbox();
+      render();
+    }
+  } catch (e) {
+    console.error("Save failed, will retry:", e);
+  }
+  sending = false;
 }
 
 function loadDataLocal() {
@@ -365,10 +427,7 @@ function initFirebaseListener() {
   if (!db) return;
   db.ref("medtracker").on("value", (snapshot) => {
     const d = snapshot.val();
-    if (d) {
-      state.logs = d.logs || [];
-      state.customMeds = d.customMeds || [];
-    }
+    if (d) showData(d);
     state.firebaseConnected = true;
     render();
   }, (err) => {
@@ -381,6 +440,7 @@ function initFirebaseListener() {
   // Connection status
   db.ref(".info/connected").on("value", (snap) => {
     state.firebaseConnected = snap.val() === true;
+    if (state.firebaseConnected) sendOutbox();
     render();
   });
 }
@@ -496,9 +556,7 @@ function logDose() {
     note: state.doseNote.trim(),
     backdated: isBackdated || false,
   };
-  state.logs.unshift(entry);
-  state.logs.sort((a, b) => new Date(b.time) - new Date(a.time));
-  saveData();
+  saveChange({ type: "addLog", log: entry });
   state.doseNote = "";
   state.doseTime = "";
   state.selectedMedId = null;
@@ -507,9 +565,8 @@ function logDose() {
 }
 
 function deleteLog(id) {
-  state.logs = state.logs.filter(l => l.id !== id);
   state.confirmDeleteId = null;
-  saveData();
+  saveChange({ type: "deleteLog", id: id });
   render();
 }
 
@@ -524,8 +581,7 @@ function addCustomMed() {
     maxIn24h: state.newMedMax ? parseInt(state.newMedMax) : null,
     minHoursApart: state.newMedInterval ? parseInt(state.newMedInterval) : null,
   };
-  state.customMeds.push(med);
-  saveData();
+  saveChange({ type: "addMed", med: med });
   state.newMedName = "";
   state.newMedMax = "";
   state.newMedInterval = "";
@@ -547,6 +603,9 @@ function render() {
 function renderHomeView() {
   const meds = allMeds();
   const isOnline = db && state.firebaseConnected;
+  // Only mention waiting changes when they are really held up, not during a normal save.
+  const heldUp = db && outbox.length && (!state.firebaseConnected || Date.now() - outbox[0].queuedAt > 5000);
+  const waiting = heldUp ? ` · ${outbox.length} waiting to save` : "";
   const modeLabel = db
     ? (isOnline ? '<span class="sync-dot online"></span> Synced' : '<span class="sync-dot offline"></span> Reconnecting…')
     : '<span class="sync-dot offline"></span> Offline mode';
@@ -663,7 +722,7 @@ function renderHomeView() {
   return `
     <div class="hero">
       <h1>Meds Tracker</h1>
-      <p>${modeLabel}</p>
+      <p>${modeLabel}${waiting}</p>
     </div>
     ${setupBanner}
     <div class="quick-grid">${quickCards}</div>
@@ -852,10 +911,11 @@ function attachEvents() {
 }
 
 // ---- Refresh timers every 15s ----
-setInterval(render, 15000);
+setInterval(() => { render(); sendOutbox(); }, 15000);
 
 // ---- Init ----
 if (db) {
+  showData(null);
   initFirebaseListener();
 } else {
   loadDataLocal();
