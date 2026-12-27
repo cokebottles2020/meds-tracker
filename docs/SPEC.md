@@ -7,6 +7,7 @@ Two parents log a child's medicine on their iPhones. The app shows what was give
 **Where things are**
 - `index.html`: the live app. Merging to `main` publishes it.
 - `docs/design-lab.html`: the approved mockup, using made-up doses. Where this spec and the mockup differ on **looks**, follow the mockup. Where they differ on **behaviour**, follow this spec.
+- `docs/DECISIONS.md`: what was decided, when and why.
 - `CLAUDE.md`: the rules for working in this repo.
 
 ## 1. Principles
@@ -239,7 +240,7 @@ Doses for a medicine that no longer exists are still brought across, and a hidde
 
 ## 10. Testing
 
-- **Test database:** a separate free Firebase project. Development and tests never use the live one.
+- **Test database:** a separate free Firebase project, `meds-tracker-test-eu-7k2q`. Development and tests never use the live one. Until step 2 adds logins it is open to anyone with the address, and its rules accept only plain doses and medicines.
 - **Test address:** `/meds-tracker/test/`, using the test database, with a clear TEST label. Phone storage must be kept separate from the live app's, because both share one web address.
 - **Automated tests**, run on every pull request:
   - next-dose and warning rules, including midnight, clock changes and backdated doses

@@ -13,6 +13,8 @@ test("the test page never mentions the live database", () => {
     expect(setting(live, key)).not.toBe("");
     expect(page).not.toContain(setting(live, key));
   }
+  // Firebase commands run from this repo must go to the test project.
+  expect(JSON.parse(read(".firebaserc")).projects).toEqual({ default: setting(page, "projectId") });
 });
 
 test("the test page is clearly labelled, and the live app is not", async ({ newPhone }) => {
