@@ -1,12 +1,13 @@
 # Meds Tracker 2: specification
 
-Status: draft for approval. Written 27 December 2026.
+Status: approved 27 December 2026, with the owner's decisions built in.
 
 Two parents log a child's medicine on their iPhones. The app shows what was given, when, and when the next dose is allowed. Version 1 has been in daily use since April 2026. Version 2 adds logins, safer storage, three themes, full editing and backups.
 
 **Where things are**
 - `index.html`: the live app. Merging to `main` publishes it.
 - `docs/design-lab.html`: the approved mockup, using made-up doses. Where this spec and the mockup differ on **looks**, follow the mockup. Where they differ on **behaviour**, follow this spec.
+- `docs/DECISIONS.md`: what was decided, when and why.
 - `CLAUDE.md`: the rules for working in this repo.
 
 ## 1. Principles
@@ -38,8 +39,9 @@ Version 2 lives beside version 1 in the same Realtime Database.
 
 ```
 /v2/meta/schema            2
-/v2/members/{uid}          { name }
-/v2/medicines/{medId}      { name, emoji, colour, slot, description, amounts[], max24h, gapHours,
+/v2/members/{uid}          { active }
+/v2/profiles/{uid}         { firstName, surname }
+/v2/medicines/{medId}      { name, emoji, colour, description, amounts[], max24h, gapHours,
                              order, pinned, hidden, updatedAt, updatedBy }
 /v2/doses/{doseId}         { medId, at, amount, note, by, createdAt, updatedAt, updatedBy,
                              deletedAt, source }
@@ -50,8 +52,7 @@ Version 2 lives beside version 1 in the same Realtime Database.
 | `at` | When the dose was given: milliseconds, UTC. Shown in the phone's own time zone |
 | `amount`, `note` | Text, kept separate. `amount` may be blank |
 | `by` | The user who logged it, or `"imported"` for version 1 doses |
-| `colour` | A hex colour if one was picked by hand, otherwise blank to use the theme's colour for `slot` |
-| `slot` | 0 to 4: which of the theme's five colours to use when `colour` is blank |
+| `colour` | One hex colour per medicine. Themes adjust how strongly it is shown, never the stored value. See section 7 |
 | `max24h`, `gapHours` | A number, or blank for no limit. Either can be set without the other |
 | `deletedAt` | Blank unless the dose has been deleted |
 | `source` | `"v1"` for imported doses, otherwise blank |
@@ -64,6 +65,7 @@ Keep these in `database.rules.json`. The two user IDs are added in the Firebase 
 
 - Only signed-in users listed in `/v2/members` can read or write anything.
 - Writing is allowed only on a single `/v2/doses/{id}` or `/v2/medicines/{id}`, and only if the record still exists afterwards.
+- Each member can write their own `/v2/profiles/{uid}` and nobody else's.
 - `/v2/members` and `/v2/meta` cannot be written from the app.
 - Records are checked for required fields, field types and sensible lengths. `at` cannot be more than 5 minutes in the future.
 - `/medtracker` is read-only, and only for members.
@@ -84,6 +86,9 @@ Automated tests must cover each rule, both allowed and refused.
 
 - Firebase email and password, one account each. Accounts are created in the Firebase console. Turn off self sign-up.
 - Stay signed in on each phone. Expect to sign in once.
+- After the first sign-in, ask for first name and surname. Both are required and can be changed in Settings.
+- Show the person's **initials**, such as "JB". If two members have the same initials, show first names instead. Work the initials out from the stored names, so a correction applies to past doses too.
+- Names stay in the database, never in the repo.
 - "Forgotten password" sends Firebase's reset email.
 - Someone signed in but not on the members list sees "This account doesn't have access" and no data.
 - Apple login can be added with the iOS app without changing any stored data.
@@ -130,7 +135,7 @@ A floating card over a blurred background, used to log and to edit.
 - Quick amounts as buttons, plus a box for any other amount. Pre-filled with the last amount used for that medicine.
 - Time shows "Now" until changed.
 - Note, optional.
-- When editing: "Logged by" the parent's name (left out for imported doses), and Delete.
+- When editing: "Logged by" with the person's initials (left out for imported doses), and Delete. Initials appear only here, not in the history list.
 - The medicine itself cannot be changed. Delete the entry and log it again.
 
 ### Changing the time
@@ -141,7 +146,12 @@ Replaces the iPhone's pop-up picker.
 - Must stay correct across midnight and clock changes.
 
 ### Settings
-Theme, medicines, history tools, sign out, and the app version number, so both phones can be checked.
+In this order:
+1. **Medicines**, with Add medicine.
+2. **Theme**: three small previews side by side, named Default, Timeline and Ledger. Each preview is drawn in that theme's own layout and colours, and follows light or dark. No font names or colour swatches.
+3. **Light, Dark or System**, directly below the themes. System follows the iPhone.
+4. **History**: back up, restore, recently deleted, export for GP.
+5. Your name, sign out, and the app version number, so both phones can be checked.
 
 ### Medicine editor
 Opened by tapping a medicine's name in Settings, or Add medicine.
@@ -164,29 +174,36 @@ Medicines are reordered in Settings by dragging, with up and down buttons as wel
 - Must accept flags, skin tones, joined emoji such as families, and keycaps. Store it exactly as typed.
 
 **Colour: any colour, from a wheel that suits the theme**
-- First row: the theme's five colours, then a rainbow button that opens the wheel.
-- Wheel: angle sets the hue, distance from the centre sets the strength. A slider sets darker or lighter. The wheel's starting lightness is the medicine's current colour, and its strongest colour is as strong as the theme's own strongest, so picks sit well beside the rest.
-- The emoji tile previews the colour live.
-- **A colour picked by hand stays the same in every theme.** A medicine never recoloured uses the current theme's colour for its slot.
+- First row: the five standard colours, then a rainbow button that opens the wheel.
+- Wheel: angle sets the hue, distance from the centre sets the strength. A slider sets darker or lighter.
+- The swatches, wheel and live preview all show the colour as it will look in the current theme. What is stored is the colour before the theme's rule is applied.
+- A new medicine starts with the first standard colour not already in use.
 - Text on or beside a medicine colour must stay readable: at least 4.5:1.
 
 ## 7. Themes
 
-Each phone chooses its own theme, saved on that phone. The default is Timeline. Light or dark follows the iPhone's setting.
+Each phone chooses its own theme, saved on that phone. A new phone starts on Default, with System for light and dark.
 
-| | Timeline (default) | Ledger | Cards |
+| | Default | Timeline | Ledger |
 |---|---|---|---|
-| Layout in the lab | `line` | `ledger` | `cards` |
-| Medicine marks | Full tint | Stripe | Stripe |
-| Font | Rosario | Aleo | DM Sans |
-| Page | `#f8f7f4` | `#ffffff` | `#f8f7f4` |
-| Text | `#1f2937` | `#000000` | `#1f2937` |
-| Medicine colours | `#e6005c` `#ff8a00` `#0077e6` `#00a35c` `#7a2cf0` | Same as Timeline | `#D64B8A` `#E8852E` `#3B82C4` `#5BA368` `#8B5CF6` |
+| Layout in the lab | `cards` | `line` | `ledger` |
+| Medicine marks | Stripe | Full tint | Stripe |
+| Font | DM Sans | Rosario | Aleo |
+| Page | `#f8f7f4` | `#f8f7f4` | `#ffffff` |
+| Text | `#1f2937` | `#1f2937` | `#000000` |
+| Colour strength | 1.0 | 1.3 | 1.3 |
 
 Shared by all three:
 - Light: cards `#ffffff`, main `#c23c7a`, selected `#fbdfec`
 - Dark: page `#0f1114`, cards `#1e2124`, text `#ebeff4`, main `#fe83b4`, selected `#513744`
 - Small corners (7px), tighter lines (36px rows), plain header
+
+**Medicine colours: one colour, one rule**
+- Each medicine has one stored colour. A theme changes only how strong it looks.
+- Rule: in OKLCH, multiply the strength (chroma) by the theme's number. Keep hue and lightness the same. If a screen can't show the result, reduce the strength until it can. See `vivid()` in the lab.
+- It applies to every medicine colour, standard or picked by hand, so a medicine is recognisably the same colour in every theme.
+- Setting all three numbers to 1.0 makes colours identical everywhere, with no other change.
+- The five standard colours: `#D64B8A` `#E8852E` `#3B82C4` `#5BA368` `#8B5CF6`
 
 Other colours, such as lines, muted text and warnings, are worked out by `derive()` in the lab. Fonts come from Google Fonts with system fallbacks, and the app must work if they fail to load.
 
@@ -223,7 +240,7 @@ Doses for a medicine that no longer exists are still brought across, and a hidde
 
 ## 10. Testing
 
-- **Test database:** a separate free Firebase project. Development and tests never use the live one.
+- **Test database:** a separate free Firebase project, `meds-tracker-test-eu-7k2q`. Development and tests never use the live one. Until step 2 adds logins it is open to anyone with the address, and its rules accept only plain doses and medicines.
 - **Test address:** `/meds-tracker/test/`, using the test database, with a clear TEST label. Phone storage must be kept separate from the live app's, because both share one web address.
 - **Automated tests**, run on every pull request:
   - next-dose and warning rules, including midnight, clock changes and backdated doses
@@ -245,7 +262,7 @@ Each step is one pull request. Steps 1 to 6 change only the test address, never 
 4. **Go live**, see below.
 
 **Release 2: new look and editing**
-5. Three themes, new home screen, dose card and time control, editing doses, Undo, Recently deleted.
+5. Three themes with light, dark and system, new home screen, dose card and time control, editing doses, Undo, Recently deleted.
 6. Medicine editor, reordering, pin and hide. Export for GP.
 7. Go live.
 
@@ -254,7 +271,7 @@ Each step is one pull request. Steps 1 to 6 change only the test address, never 
 ### Go-live checklist, release 1
 1. Both parents have used the test version for a few days.
 2. Fresh backup from the Firebase console, opened and checked.
-3. In the live project: turn on email login, create the two accounts, add both to `/v2/members`.
+3. In the live project: turn on email login, create the two accounts, add both to `/v2/members`. Each parent enters their own password.
 4. Publish the version 2 rules.
 5. Merge. Both phones close and reopen the app, sign in, and show the same version number.
 6. Bring the history across and check the counts.
@@ -272,7 +289,11 @@ Each step is one pull request. Steps 1 to 6 change only the test address, never 
 - [ ] At least as many history lines fit on screen as in version 1.
 - [ ] A backup restores to an empty test database exactly.
 
-## 13. To decide
+## 13. Decisions made
 
-1. **Shared ingredients.** Another paracetamol product is not counted with Calpol today. Option: a "Counts with" setting, so two medicines share one limit. Suggested for step 6.
-2. **Names.** What each parent is shown as under "Logged by".
+| Question | Decision |
+|---|---|
+| Default theme | The current look, named Default |
+| Medicine colours across themes | One colour per medicine, with a fixed strength rule per theme |
+| Shared ingredients | Not included. Limits are counted per medicine, so another product containing paracetamol does **not** count towards Calpol's limit |
+| Who logged a dose | First name and surname collected once, shown as initials when a dose is opened |

@@ -118,6 +118,11 @@ h1,h2,p{margin:0}
 #app #disc *{transition:none}#disc i{position:absolute;width:34px;height:34px;margin:-17px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1.5px #1c1c1d;pointer-events:none}
 #app .spec input[type=range]{height:32px;padding:0;background:none;--g:linear-gradient(90deg,#3a3a3a,#d5d5d5)}
 #app .row.addm b{color:var(--link)}
+.themes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:2px}.set .th{font-size:14px;font-weight:600;padding:0 0 4px;text-align:center}.th>span:last-child{display:block;margin-top:5px}
+.mini{display:flex;flex-direction:column;gap:6px;height:96px;padding:8px 7px;overflow:hidden;border-radius:calc(var(--r) + 2px);box-shadow:inset 0 0 0 1px var(--pagerule)}.th.on .mini{box-shadow:0 0 0 3px var(--main)}
+.mt{display:grid;grid-template-columns:1fr 1fr}.mini i{display:block;height:15px;overflow:hidden}.mr{display:flex;flex-direction:column}.mini b{position:absolute;left:24%;top:2px;width:5px;height:5px;border-radius:50%}
+.seg3{display:flex;margin-top:12px;padding:3px;gap:2px;border-radius:calc(var(--r)*.9);background:var(--field)}#app .seg3 button{flex:1;min-height:42px;border-radius:calc(var(--r)*.7);font-weight:600}.seg3 .on{background:var(--card);box-shadow:0 0 0 1px var(--pagerule)}
+[data-style=ledger] .themes,[data-style=ledger] .seg3{margin-inline:18px}[data-style=ledger] .themes{margin-top:10px}
 #shade{position:absolute;inset:0;width:100%;background:rgb(0 0 0/.3);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
 #pop{position:absolute;left:12px;right:12px;top:50%;transform:translateY(-50%);max-height:calc(100% - 12px);overflow-y:auto;border-radius:calc(var(--r) + 4px);padding:12px 14px 14px;background:var(--card);box-shadow:0 20px 50px rgb(0 0 0/.35);display:flex;flex-direction:column;gap:9px}
 #pop>*{flex:none}
@@ -275,7 +280,7 @@ const derive=(s,dark)=>{const white='#ffffff',black=lum(s.ink)<.2?s.ink:'#141414
 const from=(p)=>({name:p[0],light:Object.fromEntries(KEYS.map((k,i)=>[k,p[i+1]])),dark:null});
 // Five layouts, four ways to show a medicine’s colour, six colour sets and twelve fonts.
 const STYLES={
-cards:['Cards','Closest to today: a card for each medicine, and one for each day.','<b class="t"></b><b style="margin-top:5px"></b><b style="margin-top:1px"></b>'],
+cards:['Default','Closest to today: a card for each medicine, and one for each day.','<b class="t"></b><b style="margin-top:5px"></b><b style="margin-top:1px"></b>'],
 ledger:['Ledger','Ruled lines across the page, no cards.','<b class="t"></b><b style="flex:none;height:2px;margin:6px 0 7px;background:#5f6657"></b><b style="flex:none;height:1px;margin-bottom:8px;background:#8d9583"></b><b style="flex:none;height:1px;background:#8d9583"></b>'],
 list:['List','Medicines as full-width rows, like iPhone Settings. Bigger targets, but fewer doses on screen.','<b style="border-left:4px solid #D64B8A"></b><b style="margin-top:1px;border-left:4px solid #E8852E"></b><b style="margin-top:6px"></b><b style="margin-top:1px"></b>'],
 blocks:['Blocks','Solid colour buttons. The quickest to find half asleep, and the loudest.','<b class="t" style="height:28px"></b><b style="margin-top:3px"></b><b style="margin-top:3px"></b>'],
@@ -285,7 +290,7 @@ const SETS={
 today:['As now',['#D64B8A','#E8852E','#3B82C4','#5BA368','#8B5CF6'],'The colours you have today.'],
 soft:['Soft',['#d98aa8','#e3aa73','#86abcf','#93bb8d','#ab9cd3'],'Paler versions of today’s colours.'],
 earthy:['Earthy',['#a8505a','#c0843c','#4f7385','#6f7f48','#7d5d78'],'Muted, and sits well with the sage and stone palettes.'],
-bright:['Bright',['#e6005c','#ff8a00','#0077e6','#00a35c','#7a2cf0'],'The strongest, and easiest to tell apart at a glance.'],
+bright:['Vivid',null,'The same colours as now, 30% stronger.'],
 clear:['Colour-blind safe',['#CC79A7','#E69F00','#0072B2','#009E73','#56B4E9'],'The Okabe-Ito set, designed to be told apart with colour blindness.'],
 match:['Matched',null,'Worked out from your main colour, so it changes with the palette.']};
 const FONTS={
@@ -303,9 +308,10 @@ aleo:['Aleo','Sturdy and friendly, with squared-off serifs.',"Aleo,ui-serif,seri
 newyork:['New York','Your iPhone’s own serif. Nothing to load.',"ui-serif,'New York',serif",'none','-.03em',1]};
 let serif=0;
 const CORNERS={round:['Round',22],medium:['Medium',14],small:['Small',7]};
-let st={...from(P[0]),fill:false,isDark:false,style:'cards',font:'dm',corner:'medium',tight:false,mark:'stripe',set:'today'},sel='main',mode='style',past=[],keep=[],id='',mixes=0,db=null;
+let st={...from(P[0]),fill:false,isDark:false,style:'cards',font:'dm',corner:'small',tight:true,mark:'stripe',set:'today'},sel='main',mode='style',past=[],keep=[],id='',mixes=0,db=null;
 try{const o=JSON.parse(localStorage.getItem('lab')||'null');if(o?.style&&STYLES[o.style]&&FONTS[o.font]&&CORNERS[o.corner]&&SETS[o.set]&&MARKS[o.mark]&&o.light&&KEYS.every((k)=>/^#[0-9a-f]{6}$/i.test(o.light[k])))st={...st,...o}}catch{}
-const medset=(k,s)=>SETS[k][1]??[0,72,144,216,288].map((d)=>{const [,C,Hh]=toLch(s.main);return lch(.62,clamp(C,.08,.15),Hh+d)});
+const VIVID=1.3,vivid=(c)=>{const [L,C,Hh]=toLch(c);return lch(L,C*VIVID,Hh)};
+const medset=(k,s)=>k==='bright'?SETS.today[1].map(vivid):SETS[k][1]??[0,72,144,216,288].map((d)=>{const [,C,Hh]=toLch(s.main);return lch(.62,clamp(C,.08,.15),Hh+d)});
 const now=()=>st.isDark?(st.dark??night(st.light)):st.light;
 const change=(next,quiet)=>{if(!quiet){past.push(st);if(past.length>60)past.shift()}st={...st,...next};draw()};
 const say=(text,warn)=>{$('say').textContent=text;$('say').className=warn?'warn':''};
@@ -400,7 +406,7 @@ const turn=(e,first)=>{const q=$('wheel').getBoundingClientRect(),x=(e.clientX-q
 $('wheel').addEventListener('pointerdown',(e)=>{$('wheel').setPointerCapture(e.pointerId);turn(e,true)});
 $('wheel').addEventListener('pointermove',(e)=>{if($('wheel').hasPointerCapture(e.pointerId))turn(e)});
 $('wheel').addEventListener('keydown',(e)=>{const d={ArrowRight:[5,0],ArrowLeft:[-5,0],ArrowUp:[0,.05],ArrowDown:[0,-.05]}[e.key];if(d){e.preventDefault();make({h:(cr.h+d[0]+360)%360,s:clamp(cr.s+d[1],0,1)})}});
-$('dark').onclick=()=>change({isDark:!st.isDark},true);
+$('dark').onclick=()=>{if($('app').dataset.sys)$('app').dataset.sys='';change({isDark:!st.isDark},true)};
 $('fill').onclick=()=>change({fill:!st.fill});
 $('undo').onclick=()=>{const isDark=st.isDark;if(past.length){st={...past.pop(),isDark};id='';draw()}};
 $('shuffle').onclick=()=>{
@@ -423,7 +429,7 @@ const H=36e5,N=()=>Date.now(),view=$('view'),card=$('pop');
 const ARR='<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="',Z='"/></svg>';
 const I={x:ARR+'M6 6l12 12M18 6L6 18'+Z,left:ARR+'M15 5l-7 7 7 7'+Z,right:ARR+'M9 5l7 7-7 7'+Z,up:ARR+'M5 15l7-7 7 7'+Z,down:ARR+'M5 9l7 7 7-7'+Z,cog:ARR+'M4 7h9M19 7h1M4 17h1M11 17h9M16 4.5v5M8 14.5v5'+Z};
 let meds=[{id:1,n:'Calpol',e:'🍓',k:0,d:'120mg/5ml',a:['5ml','2.5ml'],max:4,gap:4},{id:2,n:'Nurofen',e:'🍊',k:1,d:'100mg/5ml',a:['5ml','2.5ml'],max:3,gap:6},{id:3,n:'Antibiotics',e:'💉',k:2,d:'',a:['5ml'],max:0,gap:0},{id:4,n:'Salbutamol',e:'🫁',k:3,d:'',a:['2 puffs','4 puffs'],max:0,gap:0},{id:5,n:'Piriton',e:'💊',k:4,d:'',a:['2.5ml'],max:0,gap:0,hide:true}];
-let logs=[[2,2.2,'5ml'],[1,5.1,'5ml'],[3,7.4,'5ml','with breakfast'],[2,9,'5ml'],[1,10.3,'5ml'],[4,12.6,'2 puffs'],[1,15.2,'5ml','temp 38.6'],[3,19.5,'5ml'],[2,26,'5ml'],[1,28,'2.5ml'],[4,31,'2 puffs'],[3,33,'5ml']].map((q,i)=>({id:i+1,m:q[0],t:N()-q[1]*H,a:q[2],n:q[3]||'',by:i%3?'Dad':'Mum'}));
+let logs=[[2,2.2,'5ml'],[1,5.1,'5ml'],[3,7.4,'5ml','with breakfast'],[2,9,'5ml'],[1,10.3,'5ml'],[4,12.6,'2 puffs'],[1,15.2,'5ml','temp 38.6'],[3,19.5,'5ml'],[2,26,'5ml'],[1,28,'2.5ml'],[4,31,'2 puffs'],[3,33,'5ml']].map((q,i)=>({id:i+1,m:q[0],t:N()-q[1]*H,a:q[2],n:q[3]||'',by:i%3?'JB':'AB'}));
 let nid=50,page='home',x=null,undo=null;
 const M=(i)=>meds.find((m)=>m.id===i),p2=(n)=>String(n).padStart(2,'0'),hm=(t)=>{const d=new Date(t);return p2(d.getHours())+':'+p2(d.getMinutes())};
 const d0=(t)=>{const d=new Date(t);d.setHours(0,0,0,0);return d.getTime()},dn=(t)=>{const k=Math.round((d0(N())-d0(t))/(24*H));return k===0?'Today':k===1?'Yesterday':new Date(t).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'})};
@@ -431,27 +437,35 @@ const dur=(ms)=>{const m=Math.max(0,Math.round(ms/6e4)),h=Math.floor(m/60);retur
 const of=(i,skip)=>logs.filter((l)=>l.m===i&&l.id!==skip).sort((a,b)=>b.t-a.t);
 const next=(m)=>{const L=of(m.id),n=N(),k=[0];if(m.gap&&L[0])k.push(L[0].t+m.gap*H);const w=L.filter((l)=>l.t>n-24*H);if(m.max&&w.length>=m.max)k.push(w[m.max-1].t+24*H);const z=Math.max(...k);return z>n?z:0};
 const warn=(m,t,skip)=>{const L=of(m.id,skip);if(m.max&&L.filter((l)=>l.t<=t&&l.t>t-24*H).length>=m.max)return `Already ${m.max} doses in the 24 hours before this time`;const g=m.gap&&L.find((l)=>Math.abs(l.t-t)<m.gap*H);return g?`Less than ${m.gap}h from the ${hm(g.t)} dose`:''};
-const ink=(c)=>con('#ffffff',c)>=con('#141414',c)?'#ffffff':'#141414',setNow=()=>medset(st.set,now()),shade=(m)=>m.c||setNow()[m.k%5];
-const col=(m)=>m.c?`style="--m:${m.c};--i:${ink(m.c)}"`:`style="--m:var(--m${m.k%5});--i:var(--i${m.k%5})"`,B=(a,t,c='b',o='')=>`<button data-a="${a}" class="${c}" ${o}>${t}</button>`,mk=(m)=>`<i class="mk" aria-hidden="true">${esc(m.e)}</i>`;
+const ink=(c)=>con('#ffffff',c)>=con('#141414',c)?'#ffffff':'#141414',setNow=()=>st.set==='bright'?SETS.today[1]:medset(st.set,now()),viv=(c)=>st.set==='bright'?vivid(c):c,shade=(m)=>m.c||setNow()[m.k%5];
+const col=(m)=>{const c=viv(shade(m));return `style="--m:${c};--i:${ink(c)}"`},B=(a,t,c='b',o='')=>`<button data-a="${a}" class="${c}" ${o}>${t}</button>`,mk=(m)=>`<i class="mk" aria-hidden="true">${esc(m.e)}</i>`;
 const home=()=>{
  let o=`<div class="top"><b>Meds</b><small>Synced</small>${B('set',I.cog,'ic','aria-label="Settings"')}</div>`;
  if(undo)o+=`<div class="toast"><span>${esc(undo.msg)}</span>${B('undo','Undo','')}</div>`;
- o+=`<div class="meds">${meds.filter((m)=>!m.hide).sort((a,b)=>!!b.pin-!!a.pin).map((m)=>{const L=of(m.id),w=L.filter((l)=>l.t>N()-24*H).length,z=next(m);return B('log',`<span class="nm">${mk(m)}<b><span class="em">${esc(m.e)} </span>${esc(m.n)}</b></span><small>${L[0]?dur(N()-L[0].t)+' ago':'No doses'}${m.max?` · ${w}/${m.max}`:''}</small>${m.max?`<span class="bar24" aria-hidden="true"><u style="width:${Math.min(100,w/m.max*100)}%${w>=m.max?';--f:var(--bad)':''}"></u></span>`:''}${m.gap||m.max?z?`<small class="nx">Next ${hm(z)}, ${dur(z-N())}</small>`:'<small class="ok">No wait</small>':''}`,'tile',`${col(m)} data-i="${m.id}"`)}).join('')}</div><div class="log">`;
+ o+=`<div class="meds">${meds.filter((m)=>!m.hide).sort((a,b)=>!!b.pin-!!a.pin).map((m)=>{const L=of(m.id),w=L.filter((l)=>l.t>N()-24*H).length,z=next(m);return B('log',`<span class="nm">${mk(m)}<b><span class="em">${esc(m.e)} </span>${esc(m.n)}</b></span><small>${L[0]?dur(N()-L[0].t)+' ago':'No doses'}${m.max?` · ${w}/${m.max}`:''}</small>${m.max?`<span class="bar24" aria-hidden="true"><u style="width:${Math.min(100,w/m.max*100)}%${w>=m.max?';--f:var(--bad)':''}"></u></span>`:m.gap?`<span class="bar24" aria-hidden="true"><u style="width:${L[0]?Math.min(100,(N()-L[0].t)/(m.gap*H)*100):100}%"></u></span>`:''}${m.gap||m.max?z?`<small class="nx">Next ${hm(z)}, ${dur(z-N())}</small>`:'<small class="ok">No wait</small>':''}`,'tile',`${col(m)} data-i="${m.id}"`)}).join('')}</div><div class="log">`;
  const days={};[...logs].sort((a,b)=>b.t-a.t).forEach((l)=>(days[dn(l.t)]??=[]).push(l));
  for(const k in days)o+=`<section class="day"><h2>${k}</h2><div class="rows">${days[k].map((l)=>{const m=M(l.m);return B('edit',`<time>${hm(l.t)}</time>${mk(m)}<b>${esc(m.n)}</b><small>${esc([l.a,l.n].filter(Boolean).join(', '))}</small>`,'row',`${col(m)} data-i="${l.id}"`)}).join('')}</div></section>`;
  return o+'</div>'};
-const setp=()=>`<div class="top">${B('home',I.left,'ic','aria-label="Back"')}<b style="flex:1">Settings</b></div>${keep.length?`<section class="day set"><h2>Theme</h2><div class="rows">${keep.map((k)=>{const on=k.id===id;return B('theme',`<i class="rad" aria-hidden="true"></i><b>${esc(STYLES[k.style]?.[0]??'Theme')}</b><small>${esc(FONTS[k.font]?.[0]??'')}</small><i class="pots" aria-hidden="true">${medset(SETS[k.set]?k.set:'today',k.light).slice(0,4).map((c)=>`<u style="background:${c}"></u>`).join('')}</i>`,'row'+(on?' on':''),`data-i="${esc(k.id)}" aria-pressed="${on}"`)}).join('')}</div></section>`:''}<section class="day set"><h2>Medicines</h2><div class="rows">${meds.map((m,i)=>`<div class="row" ${col(m)}>${B('med',`${mk(m)}<b>${esc(m.e)} ${esc(m.n)}</b>${m.pin?'<span class="dim">Pinned</span>':''}`,'go',`data-i="${m.id}" aria-label="Edit ${esc(m.n)}"`)}${B('hide',m.hide?'Hidden':'Shown','dim',`data-i="${m.id}" style="min-height:44px;padding:0 6px" aria-label="${esc(m.n)}: ${m.hide?'hidden':'shown'}"`)}${B('up',I.up,'ic',`data-i="${i}" aria-label="Move ${esc(m.n)} up"`)}${B('down',I.down,'ic',`data-i="${i}" aria-label="Move ${esc(m.n)} down"`)}</div>`).join('')}${B('med',`<b>Add medicine</b>`,'row addm')}</div></section><section class="day set"><h2>History</h2><div class="g">${['Back up','Restore','Export for GP','Sign out'].map((t)=>`<span class="b" style="display:grid;place-items:center">${t}</span>`).join('')}</div></section>`;
+const SHARED={corner:'small',tight:true,fill:false,dark:{page:'#0f1114',card:'#1e2124',ink:'#ebeff4',main:'#fe83b4',mapped:'#513744'}},LT=(page,ink)=>({page,card:'#ffffff',ink,main:'#c23c7a',mapped:'#fbdfec'});
+const THEMES=[{label:'Default',style:'cards',font:'dm',mark:'stripe',set:'today',light:LT('#f8f7f4','#1f2937')},{label:'Timeline',style:'line',font:'rosario',mark:'tintFull',set:'bright',light:LT('#f8f7f4','#1f2937')},{label:'Ledger',style:'ledger',font:'aleo',mark:'stripe',set:'bright',light:LT('#ffffff','#000000')}];
+let look='light';
+// A small drawing of each theme, in its own colours
+const mini=(t)=>{const q=st.isDark?SHARED.dark:t.light,m=medset(t.set,q),line=mix(q.page,q.ink,.3),soft=(c)=>mix(q.card,c,.24),r=t.style==='ledger'?0:3;
+ const tile=(c)=>`<i style="border-radius:${r}px;background:${t.mark==='tintFull'?soft(c):t.style==='ledger'?'none':q.card};border-top:${t.mark==='stripe'?`3px solid ${c}`:'0'}"></i>`;
+ const row=(c)=>t.style==='line'?`<i style="height:9px;border-radius:2px;background:${soft(c)};position:relative"><b style="background:${c}"></b></i>`:`<i style="height:9px;background:${t.style==='ledger'?'none':q.card};border-left:3px solid ${c};border-bottom:1px solid ${t.style==='ledger'?line:mix(q.card,q.ink,.09)}"></i>`;
+ return `<span class="mini" aria-hidden="true" style="background:${q.page}"><span class="mt" style="gap:${t.style==='ledger'?0:3}px">${m.slice(0,4).map(tile).join('')}</span><span class="mr" style="gap:${t.style==='line'?2:0}px;border-top:${t.style==='ledger'?`2px solid ${q.ink}`:'0'}">${[1,0,2,1].map((k)=>row(m[k])).join('')}</span></span>`};
+const setp=()=>`<div class="top">${B('home',I.left,'ic','aria-label="Back"')}<b style="flex:1">Settings</b></div><section class="day set"><h2>Medicines</h2><div class="rows">${meds.map((m,i)=>`<div class="row" ${col(m)}>${B('med',`${mk(m)}<b>${esc(m.e)} ${esc(m.n)}</b>${m.pin?'<span class="dim">Pinned</span>':''}`,'go',`data-i="${m.id}" aria-label="Edit ${esc(m.n)}"`)}${B('hide',m.hide?'Hidden':'Shown','dim',`data-i="${m.id}" style="min-height:44px;padding:0 6px" aria-label="${esc(m.n)}: ${m.hide?'hidden':'shown'}"`)}${B('up',I.up,'ic',`data-i="${i}" aria-label="Move ${esc(m.n)} up"`)}${B('down',I.down,'ic',`data-i="${i}" aria-label="Move ${esc(m.n)} down"`)}</div>`).join('')}${B('med',`<b>Add medicine</b>`,'row addm')}</div></section><section class="day set"><h2>Theme</h2><div class="themes">${THEMES.map((t)=>{const on=st.style===t.style&&st.font===t.font&&st.mark===t.mark&&st.set===t.set;return B('theme',`${mini(t)}<span>${t.label}</span>`,'th'+(on?' on':''),`data-i="${t.style}" aria-pressed="${on}"`)}).join('')}</div><div class="seg3" role="group" aria-label="Appearance">${[['light','Light'],['dark','Dark'],['system','System']].map(([k,t])=>{const on=(look==='system'&&$('app').dataset.sys?'system':st.isDark?'dark':'light')===k;return B('look',t,on?'on':'',`data-i="${k}" aria-pressed="${on}"`)}).join('')}</div></section><section class="day set"><h2>History</h2><div class="g">${['Back up','Restore','Export for GP','Sign out'].map((t)=>`<span class="b" style="display:grid;place-items:center">${t}</span>`).join('')}</div></section>`;
 const dose=()=>{const m=M(x.m),w=warn(m,x.t||N(),x.id),t=x.t||N();
  return `<div class="ph"><span>${esc(m.e)} ${esc(m.n)}${m.d?` <small class="dim">${esc(m.d)}</small>`:''}</span>${B('close',I.x,'ic','aria-label="Close"')}</div>${w?`<div class="wn">${w}</div>`:''}<div class="g">${m.a.map((a)=>B('amt',esc(a),'b'+(x.a===a?' on':''),`data-i="${esc(a)}" aria-pressed="${x.a===a}"`)).join('')}</div><input id="am" aria-label="Other amount" placeholder="Other amount" value="${esc(m.a.includes(x.a)?'':x.a)}">`+
  (x.open?`<div class="dn">${B('day',I.left,'ic','data-i="-1" aria-label="Previous day"')}<span>${dn(t)}</span>${B('day',I.right,'ic','data-i="1" aria-label="Next day"')}</div><input id="tm" aria-label="Time, 24 hour" inputmode="numeric" maxlength="5" autocomplete="off" aria-describedby="te" value="${hm(t)}"><div class="g q">${[['-60','−1h'],['-15','−15m'],['-5','−5m'],['5','+5m']].map((q)=>B('step',q[1],'b',`data-i="${q[0]}"`)).join('')}</div><p class="er" id="te" aria-live="polite"></p>`:B('open',`<span>${x.t?dn(x.t)+' '+hm(x.t):'Now'}</span><span class="dim">Change time</span>`,'b wh'))+
  `<input id="nt" aria-label="Note" placeholder="Note (optional)" value="${esc(x.n)}">${B('save',x.id?'Save changes':w?'Log anyway':'Log '+esc(m.n),'b main')}${x.id?`<div class="dn"><span class="dim" style="text-align:left">Logged by ${x.by}</span>${B('del','Delete','b bad','style="width:auto"')}</div>`:''}`};
 // Medicine editor. The wheel takes its strength and lightness from the theme, so any colour picked suits it.
 const LCH=()=>{const q=setNow().map(toLch);return [q.reduce((a,v)=>a+v[0],0)/5,Math.max(...q.map((v)=>v[1]))]};
-const disc=()=>`radial-gradient(closest-side,${lch(f.l,.004,0)},transparent),conic-gradient(${Array.from({length:37},(_,i)=>lch(f.l,LCH()[1],i*10)).join()})`;
-const spot=()=>{const [,C,Hh]=toLch(f.c),t=(Hh-90)*Math.PI/180,s=clamp(C/LCH()[1],0,1);return `left:${50+Math.cos(t)*s*43}%;top:${50+Math.sin(t)*s*43}%;background:${f.c}`};
-const medp=()=>`<div class="top">${B('set',I.left,'ic','aria-label="Back"')}<b style="flex:1">${f.id?'Edit medicine':'Add medicine'}</b></div><div class="ed" id="ed" style="--m:${f.c}">
+const disc=()=>`radial-gradient(closest-side,${lch(f.l,.004,0)},transparent),conic-gradient(${Array.from({length:37},(_,i)=>viv(lch(f.l,LCH()[1],i*10))).join()})`;
+const spot=()=>{const [,C,Hh]=toLch(f.c),t=(Hh-90)*Math.PI/180,s=clamp(C/LCH()[1],0,1);return `left:${50+Math.cos(t)*s*43}%;top:${50+Math.sin(t)*s*43}%;background:${viv(f.c)}`};
+const medp=()=>`<div class="top">${B('set',I.left,'ic','aria-label="Back"')}<b style="flex:1">${f.id?'Edit medicine':'Add medicine'}</b></div><div class="ed" id="ed" style="--m:${viv(f.c)}">
 <div class="pair"><div><label for="fe">Emoji</label><input id="fe" class="emo" value="${esc(f.e)}" autocomplete="off" autocorrect="off" spellcheck="false" aria-describedby="fh"></div><div><label for="fn">Name</label><input id="fn" value="${esc(f.n)}" placeholder="e.g. Calpol" autocomplete="off" aria-describedby="fr"></div></div><p class="dim" id="fh" aria-live="polite">${EMO}</p>
-<div><label id="cl">Colour</label><div class="pots big">${setNow().map((c)=>B('pot','','pot'+(c===f.c?' on':''),`data-i="${c}" style="background:${c}" aria-label="Colour ${c}" aria-pressed="${c===f.c}"`)).join('')}${B('any','','pot any'+(setNow().includes(f.c)?'':' on'),`aria-label="Any colour" aria-expanded="${!!f.any}"`)}</div></div>
+<div><label id="cl">Colour</label><div class="pots big">${setNow().map((c)=>B('pot','','pot'+(c===f.c?' on':''),`data-i="${c}" style="background:${viv(c)}" aria-label="Colour ${c}" aria-pressed="${c===f.c}"`)).join('')}${B('any','','pot any'+(setNow().includes(f.c)?'':' on'),`aria-label="Any colour" aria-expanded="${!!f.any}"`)}</div></div>
 ${f.any?`<div class="spec"><div id="disc" role="slider" tabindex="0" aria-label="Colour. Left and right change the hue, up and down the strength" aria-valuemin="0" aria-valuemax="359" aria-valuenow="${Math.round(toLch(f.c)[2])%360}" style="background:${disc()}"><i style="${spot()}"></i></div><label for="fl">Darker to lighter</label><input type="range" id="fl" min="35" max="85" step="1" value="${Math.round(f.l*100)}"></div>`:''}
 <div><label for="fd">Description</label><input id="fd" value="${esc(f.d)}" placeholder="Optional, e.g. 120mg/5ml"></div>
 <div><label for="fa">Quick amounts</label><input id="fa" value="${esc(f.a)}" placeholder="e.g. 5ml, 2.5ml"></div>
@@ -460,7 +474,7 @@ ${B('lim',`<span>Limits and countdown</span><span class="dim">${f.lim?'On':'Off'
 const EMO='Tap the emoji, then use your emoji keyboard. Any emoji works.';
 const lastEmoji=(t)=>{const parts=typeof Intl.Segmenter==='function'?[...new Intl.Segmenter('en',{granularity:'grapheme'}).segment(t)].map((q)=>q.segment):[...t];return parts.filter((q)=>/\p{Extended_Pictographic}|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3/u.test(q)).pop()||''};
 const grab=()=>{if(!$('fn'))return;f.n=$('fn').value;f.d=$('fd').value;f.a=$('fa').value;if($('fx')){f.max=$('fx').value;f.gap=$('fg').value}};
-const tint=(c)=>{f.c=c;f.own=true;$('ed').style.setProperty('--m',c);const d=$('disc');if(d){d.firstElementChild.style.cssText=spot();d.setAttribute('aria-valuenow',Math.round(toLch(c)[2])%360)}view.querySelectorAll('.pot').forEach((b)=>{const on=b.dataset.i===c||(b.classList.contains('any')&&!setNow().includes(c));b.classList.toggle('on',on)})};
+const tint=(c)=>{f.c=c;f.own=true;$('ed').style.setProperty('--m',viv(c));const d=$('disc');if(d){d.firstElementChild.style.cssText=spot();d.setAttribute('aria-valuenow',Math.round(toLch(c)[2])%360)}view.querySelectorAll('.pot').forEach((b)=>{const on=b.dataset.i===c||(b.classList.contains('any')&&!setNow().includes(c));b.classList.toggle('on',on)})};
 const turnTo=(e)=>{const q=$('disc').getBoundingClientRect(),X=(e.clientX-q.left)/q.width*2-1,Y=(e.clientY-q.top)/q.height*2-1;f.h=(Math.atan2(Y,X)*180/Math.PI+90+360)%360;f.s=clamp(Math.hypot(X,Y)/.86,0,1);tint(lch(f.l,f.s*LCH()[1],f.h))};
 let f=null;
 view.addEventListener('pointerdown',(e)=>{const d=e.target.closest('#disc');if(d){d.setPointerCapture(e.pointerId);turnTo(e)}});
@@ -476,11 +490,11 @@ const sync=()=>{const a=$('am').value.trim();if(a)x.a=a;x.n=$('nt').value;return
 const setT=(t)=>{if(t>N()+6e4)return err('That time is in the future');x.t=t;card.innerHTML=dose()};
 repaint=()=>{if(page==='set')paint();else if(page==='med'){grab();paint()}};
 const A={
- theme(i){const k=keep.find((q)=>q.id===i);if(k)wearSaved(k);return 1},
+ theme(i){const t=THEMES.find((q)=>q.style===i);id='';change({...SHARED,name:'Meds today',light:t.light,style:t.style,font:t.font,mark:t.mark,set:t.set});return 1},look(i){look=i;$('app').dataset.sys=i==='system'?'1':'';change({isDark:i==='dark'||(i==='system'&&matchMedia('(prefers-color-scheme: dark)').matches)},true);return 1},
  set(){page='set';undo=null;view.scrollTop=0},home(){page='home'},close(){x=null},undo(){logs=undo.logs;undo=null},
  log(i){const m=M(+i),L=of(m.id);undo=null;x={m:m.id,t:0,a:L[0]?L[0].a:m.a[0]||'',n:''}},edit(i){undo=null;x={...logs.find((l)=>l.id===+i)}},
  amt(i){sync();x.a=i},open(){sync();x.open=1},step(i){if(sync())setT((x.t||N())+i*6e4);return 1},day(i){if(sync()){const d=new Date(x.t||N());d.setDate(d.getDate()+ +i);setT(d.getTime())}return 1},
- save(){if(!sync())return 1;const l={id:x.id||nid++,m:x.m,t:x.t||N(),a:x.a,n:x.n.trim(),by:x.by||'Dad'},was=logs;logs=logs.filter((q)=>q.id!==l.id).concat(l);undo={logs:was,msg:M(l.m).n+(x.id?' updated':' logged at '+hm(l.t))};$('heard').textContent=undo.msg;x=null},
+ save(){if(!sync())return 1;const l={id:x.id||nid++,m:x.m,t:x.t||N(),a:x.a,n:x.n.trim(),by:x.by||'JB'},was=logs;logs=logs.filter((q)=>q.id!==l.id).concat(l);undo={logs:was,msg:M(l.m).n+(x.id?' updated':' logged at '+hm(l.t))};$('heard').textContent=undo.msg;x=null},
  del(){undo={logs,msg:M(x.m).n+' entry deleted'};logs=logs.filter((l)=>l.id!==x.id);$('heard').textContent=undo.msg;x=null},
  hide(i){const m=M(+i);m.hide=!m.hide},
  med(i){const m=i?M(+i):null,free=setNow()[meds.length%5];f=m?{...m,a:m.a.join(', '),c:shade(m),own:!!m.c,lim:!!(m.max||m.gap)}:{n:'',e:'💊',d:'',a:'',c:free,k:meds.length%5};[f.l,f.s,f.h]=toLch(f.c);f.s=clamp(f.s/LCH()[1],0,1);f.l=clamp(f.l,.35,.85);page='med';view.scrollTop=0},
