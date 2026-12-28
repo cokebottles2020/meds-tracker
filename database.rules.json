@@ -1,39 +1,76 @@
 {
-  // For the TEST database only, until step 2 adds logins and replaces this file.
-  // Never publish this to the live project.
-  // There is no login yet, so anyone can read and write here. The checks keep
-  // out anything that is not a plain dose or medicine, so nobody can slip code
-  // into the page.
+  // Version 2 rules, for the TEST database. Never publish this to the live
+  // project outside the go-live steps in docs/SPEC.md.
+  //
+  // Only signed-in people marked active in /v2/members can read or write.
+  // That list is kept by hand in the Firebase console and never in this repo.
+  // tests/rules.spec.js checks every rule here, both allowed and refused.
   "rules": {
     ".read": false,
     ".write": false,
+
+    // Version 1 history: members can read it, nobody can change it.
     "medtracker": {
-      ".read": true,
-      ".write": true,
-      "logs": {
-        "$n": {
-          ".validate": "newData.hasChildren(['id', 'medId', 'time'])",
-          "id": { ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9-]+$/) && newData.val().length <= 60" },
-          "medId": { ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9-]+$/) && newData.val().length <= 60" },
-          "time": { ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9][0-9]-[0-9][0-9]T[0-9:.]+Z$/)" },
+      ".read": "auth != null && root.child('v2/members').child(auth.uid).child('active').val() === true"
+    },
+
+    "v2": {
+      ".read": "auth != null && root.child('v2/members').child(auth.uid).child('active').val() === true",
+
+      // "members" and "meta" have no write rule, so the app can never change them.
+
+      "profiles": {
+        "$uid": {
+          // Your own name only. It can be corrected, never removed.
+          ".write": "auth != null && auth.uid === $uid && root.child('v2/members').child(auth.uid).child('active').val() === true && newData.hasChildren(['firstName', 'surname'])",
+          "firstName": { ".validate": "newData.isString() && newData.val().length <= 50 && newData.val().matches(/[^ ]/)" },
+          "surname": { ".validate": "newData.isString() && newData.val().length <= 50 && newData.val().matches(/[^ ]/)" },
+          "$other": { ".validate": false }
+        }
+      },
+
+      // One record at a time. There is no write rule on the whole list, and a
+      // record must still be complete afterwards, so nothing can be wiped.
+      // An older change arriving late is refused: the later edit wins.
+      "doses": {
+        "$id": {
+          ".write": "auth != null && root.child('v2/members').child(auth.uid).child('active').val() === true && newData.hasChildren(['medId', 'at', 'by', 'createdAt', 'updatedAt', 'updatedBy']) && newData.child('updatedBy').val() === auth.uid && (!data.exists() || newData.child('updatedAt').val() >= data.child('updatedAt').val())",
+          ".validate": "$id.length <= 60 && $id.matches(/^[A-Za-z0-9-]+$/)",
+          // Which medicine, who logged it and when it was logged never change.
+          "medId": { ".validate": "newData.isString() && newData.val().length <= 60 && newData.val().matches(/^[A-Za-z0-9-]+$/) && (!data.exists() || newData.val() === data.val())" },
+          "by": { ".validate": "data.exists() ? newData.val() === data.val() : newData.val() === auth.uid" },
+          "createdAt": { ".validate": "newData.isNumber() && newData.val() > 0 && (!data.exists() || newData.val() === data.val())" },
+          "at": { ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= now + 300000" },
+          "amount": { ".validate": "newData.isString() && newData.val().length <= 100" },
           "note": { ".validate": "newData.isString() && newData.val().length <= 2000" },
-          "backdated": { ".validate": "newData.isBoolean()" },
+          "updatedAt": { ".validate": "newData.isNumber() && newData.val() > 0" },
+          "updatedBy": { ".validate": "newData.isString()" },
+          "deletedAt": { ".validate": "newData.isNumber() && newData.val() > 0" },
           "$other": { ".validate": false }
         }
       },
-      "customMeds": {
-        "$n": {
-          ".validate": "newData.hasChildren(['id', 'name', 'color', 'icon'])",
-          "id": { ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9-]+$/) && newData.val().length <= 60" },
-          "name": { ".validate": "newData.isString() && newData.val().length <= 200" },
-          "color": { ".validate": "newData.isString() && newData.val().matches(/^#[0-9A-Fa-f]{6}$/)" },
-          "icon": { ".validate": "newData.isString() && newData.val().matches(/^[^<>&\"']+$/) && newData.val().length <= 20" },
-          "maxIn24h": { ".validate": "newData.isNumber()" },
-          "minHoursApart": { ".validate": "newData.isNumber()" },
+
+      "medicines": {
+        "$id": {
+          ".write": "auth != null && root.child('v2/members').child(auth.uid).child('active').val() === true && newData.hasChildren(['name', 'emoji', 'colour', 'updatedAt', 'updatedBy']) && newData.child('updatedBy').val() === auth.uid && (!data.exists() || newData.child('updatedAt').val() >= data.child('updatedAt').val())",
+          ".validate": "$id.length <= 60 && $id.matches(/^[A-Za-z0-9-]+$/)",
+          "name": { ".validate": "newData.isString() && newData.val().length <= 100 && newData.val().matches(/[^ ]/)" },
+          "emoji": { ".validate": "newData.isString() && newData.val().length <= 40 && newData.val().matches(/^[^<>&\"']+$/)" },
+          "colour": { ".validate": "newData.isString() && newData.val().matches(/^#[0-9A-Fa-f]{6}$/)" },
+          "description": { ".validate": "newData.isString() && newData.val().length <= 200" },
+          "amounts": {
+            "$n": { ".validate": "$n.length <= 2 && $n.matches(/^[0-9]+$/) && newData.isString() && newData.val().length <= 100" }
+          },
+          "max24h": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 100 && newData.val() % 1 === 0" },
+          "gapHours": { ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= 720" },
+          "order": { ".validate": "newData.isNumber()" },
+          "pinned": { ".validate": "newData.isBoolean()" },
+          "hidden": { ".validate": "newData.isBoolean()" },
+          "updatedAt": { ".validate": "newData.isNumber() && newData.val() > 0" },
+          "updatedBy": { ".validate": "newData.isString()" },
           "$other": { ".validate": false }
         }
-      },
-      "$other": { ".validate": false }
+      }
     }
   }
 }

@@ -8,12 +8,14 @@
 <meta name="apple-mobile-web-app-title" content="Meds TEST">
 <title>Meds TEST</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<!-- Loads in the background, so a weak signal cannot hold up the app. -->
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 
 <!-- ============================================================
      FIREBASE SDK — loads from Google CDN (free)
      ============================================================ -->
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
 
 <style>
@@ -275,6 +277,41 @@
     font-family: 'DM Sans', sans-serif;
   }
 
+  /* ---- SIGN IN AND ACCOUNT ---- */
+  .hero { position: relative; }
+  .account-btn {
+    position: absolute; right: 0; top: 24px; width: 40px; height: 40px;
+    border-radius: 50%; border: 1px solid var(--border); background: var(--card);
+    color: var(--text-light); font-size: 13px; font-weight: 600; cursor: pointer;
+    font-family: 'DM Sans', sans-serif; box-shadow: var(--shadow);
+  }
+  .form-card {
+    background: var(--card); border-radius: var(--radius);
+    padding: 20px; margin-top: 16px; box-shadow: var(--shadow);
+  }
+  .form-card h2 { font-size: 18px; font-weight: 700; }
+  .form-card p { font-size: 14px; color: var(--text-light); line-height: 1.5; margin-top: 8px; }
+  .form-card label { display: block; }
+  .form-card .text-input { font-size: 16px; padding: 12px; }
+  .form-card .text-input[readonly] { background: var(--bg); color: var(--text-light); }
+  .password-wrap { position: relative; }
+  .password-wrap .text-input { padding-right: 72px; }
+  .show-btn {
+    position: absolute; right: 4px; top: 0; bottom: 0; padding: 0 12px;
+    background: none; border: none; color: var(--text-light); cursor: pointer;
+    font-size: 14px; font-weight: 600; font-family: 'DM Sans', sans-serif;
+  }
+  .main-btn { background: var(--text); }
+  .main-btn:disabled { background: #6B7280; }
+  .link-btn {
+    display: block; width: 100%; padding: 14px 0 0; background: none; border: none;
+    color: var(--text-light); font-size: 14px; text-decoration: underline;
+    cursor: pointer; font-family: 'DM Sans', sans-serif;
+  }
+  .form-error { font-size: 14px; font-weight: 600; color: var(--danger); margin-top: 12px; }
+  .form-error:empty { display: none; }
+  .version { font-size: 12px; color: var(--text-muted); text-align: center; margin-top: 20px; }
+
   /* ---- ANIMATIONS ---- */
   @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
   .fade-in { animation: fadeIn 0.25s ease-out; }
@@ -305,155 +342,328 @@ const FIREBASE_CONFIG = {
   appId:             "1:201085984969:web:a505e2bb79af23d50b6d18"
 };
 const STORAGE_NAME = "medtracker-test";
+const APP_VERSION = "2.0 test 1";
+const SCHEMA = 2; // the newest stored format this version understands
 // ===========================================================================
 
-// ---- Detect mode ----
-const isFirebaseConfigured = FIREBASE_CONFIG.apiKey !== "YOUR_API_KEY";
+let auth = null;
 let db = null;
-
-if (isFirebaseConfigured) {
-  try {
-    firebase.initializeApp(FIREBASE_CONFIG);
-    db = firebase.database();
-  } catch (e) {
-    console.error("Firebase init failed:", e);
-    db = null;
-  }
+try {
+  firebase.initializeApp(FIREBASE_CONFIG);
+  auth = firebase.auth();
+  db = firebase.database();
+} catch (e) {
+  // No signal and Firebase's files are not on the phone yet. The offline copy still opens.
+  console.error("Firebase did not load:", e);
+  auth = db = null;
 }
 
 // ---- Default medications ----
+// A record with the same ID in the database replaces the one here.
 const DEFAULT_MEDS = [
-  { id: "calpol",      name: "Calpol",       color: "#D64B8A", icon: "💊", maxIn24h: 4, minHoursApart: 4   },
-  { id: "nurofen",     name: "Nurofen",      color: "#E8852E", icon: "💊", maxIn24h: 3, minHoursApart: 6   },
-  { id: "antibiotics", name: "Antibiotics",  color: "#3B82C4", icon: "💉", maxIn24h: null, minHoursApart: null },
-  { id: "salbutamol",  name: "Salbutamol",   color: "#5BA368", icon: "🫁", maxIn24h: null, minHoursApart: null },
+  { id: "calpol",      name: "Calpol",       colour: "#D64B8A", emoji: "💊", max24h: 4, gapHours: 4, order: 0 },
+  { id: "nurofen",     name: "Nurofen",      colour: "#E8852E", emoji: "💊", max24h: 3, gapHours: 6, order: 1 },
+  { id: "antibiotics", name: "Antibiotics",  colour: "#3B82C4", emoji: "💉", order: 2 },
+  { id: "salbutamol",  name: "Salbutamol",   colour: "#5BA368", emoji: "🫁", order: 3 },
 ];
 
 const CUSTOM_COLORS = ["#8B5CF6","#EC4899","#14B8A6","#F59E0B","#6366F1","#EF4444","#06B6D4","#84CC16"];
 
 // ---- App state ----
 let state = {
-  logs: [],
-  customMeds: [],
-  view: "home",          // home | log
+  screen: "loading",     // loading | signIn | forgot | reset | noAccess | app
+  view: "home",          // inside the app: home | log | account
+  logs: [],              // doses to show, with waiting changes included
+  meds: DEFAULT_MEDS,
+  profile: null,
   selectedMedId: null,
   doseNote: "",
   doseTime: "",
+  timeError: "",
   confirmDeleteId: null,
   showAddMed: false,
   newMedName: "",
   newMedMax: "",
   newMedInterval: "",
-  firebaseConnected: false,
+  newMedError: "",
+  notice: "",            // shown once above the sign-in form
+  email: "",             // carried from the sign-in form to "Forgotten password"
 };
 
-function allMeds() {
-  return [...DEFAULT_MEDS, ...state.customMeds];
-}
+function allMeds() { return state.meds; }
 
-// ---- Persistence: Firebase or localStorage ----
+// ---- What this phone keeps ----
 //
-// Each change (add a dose, delete a dose, add a medicine) is sent on its own and
-// merged into whatever the database holds at that moment. The whole history is
-// never overwritten. Changes wait in this phone's outbox until they are confirmed,
-// so a dose logged with no signal is kept and sent later. Data format is unchanged.
-const OUTBOX_KEY = STORAGE_NAME + "-outbox";
-let outbox = [];
-try { outbox = JSON.parse(localStorage.getItem(OUTBOX_KEY)) || []; } catch (e) { outbox = []; }
-let sending = false;
+// outbox: changes not yet confirmed by the database. Each one names the person who
+//         made it, and is only ever sent by them. Signing out does not delete it.
+// copy:   the latest data, so the app opens with no signal. Cleared on signing out.
+const OLD_OUTBOX_KEY = STORAGE_NAME + "-outbox"; // version 1
+const OUTBOX_KEY = STORAGE_NAME + "-v2-outbox";
+const COPY_KEY = STORAGE_NAME + "-v2-copy";
+const SYNCED_KEY = STORAGE_NAME + "-v2-synced";
 
-function storeOutbox() {
-  try { localStorage.setItem(OUTBOX_KEY, JSON.stringify(outbox)); } catch (e) { console.error(e); }
+function stored(key) {
+  try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; }
 }
 
-const toList = v => Object.values(v || {}).filter(Boolean);
+let outbox = stored(OUTBOX_KEY) || [];
+let storageFailed = false;
 
-// Applies one change to a copy of the data. Safe to apply twice.
-function applyChange(data, change) {
-  const out = Object.assign({}, data, { logs: toList(data && data.logs), customMeds: toList(data && data.customMeds) });
-  if (change.type === "addLog" && !out.logs.some(l => l.id === change.log.id)) {
-    out.logs.push(change.log);
-    out.logs.sort((a, b) => new Date(b.time) - new Date(a.time));
+// Reads the outbox again before changing it, in case the page is open twice.
+function changeOutbox(edit) {
+  if (!storageFailed) outbox = stored(OUTBOX_KEY) || [];
+  outbox = edit(outbox);
+  const save = () => localStorage.setItem(OUTBOX_KEY, JSON.stringify(outbox));
+  try { save(); storageFailed = false; }
+  catch (e) {
+    // A waiting dose matters more than the copy, which can be fetched again.
+    try { localStorage.removeItem(COPY_KEY); save(); storageFailed = false; }
+    catch (e2) { storageFailed = true; console.error(e2); }
   }
-  if (change.type === "deleteLog") out.logs = out.logs.filter(l => l.id !== change.id);
-  if (change.type === "addMed" && !out.customMeds.some(m => m.id === change.med.id)) out.customMeds.push(change.med);
-  return out;
 }
 
-function showData(data) {
-  const shown = outbox.reduce(applyChange, applyChange(data, {}));
-  state.logs = shown.logs;
-  state.customMeds = shown.customMeds;
+const myChanges = () => outbox.filter(c => c.uid === uid);
+
+function saveCopy() {
+  try { localStorage.setItem(COPY_KEY, JSON.stringify(Object.assign({ uid }, server))); }
+  catch (e) { localStorage.removeItem(COPY_KEY); console.error(e); } // never leave an old copy looking new
+  markSynced();
 }
 
-function saveChange(change) {
-  showDataChange(change);
-  if (!db) {
-    localStorage.setItem(STORAGE_NAME, JSON.stringify({ logs: state.logs, customMeds: state.customMeds }));
-    return;
+function markSynced() {
+  lastSynced = Date.now();
+  try { localStorage.setItem(SYNCED_KEY, JSON.stringify(lastSynced)); } catch (e) { console.error(e); }
+}
+
+function clearCopy() {
+  server = emptyData();
+  lastSynced = null;
+  try { localStorage.removeItem(COPY_KEY); localStorage.removeItem(SYNCED_KEY); } catch (e) { console.error(e); }
+}
+
+// ---- Data ----
+const emptyData = () => ({ doses: {}, medicines: {}, profiles: {} });
+let server = emptyData(); // what the database last told us
+let uid = null;           // who this phone's data belongs to
+let user = null;          // who Firebase says is signed in
+let lastSynced = null;
+
+// What a record becomes after a change, or undefined if there is nothing to do.
+// Safe to apply twice. The later edit wins, so an old change arriving late
+// cannot bring back a dose the other phone has since deleted.
+function changed(current, change) {
+  if (change.replace) return change.replace;
+  if (change.create) return current ? undefined : change.create;
+  if (!current || current.updatedAt > change.edit.updatedAt) return undefined;
+  return Object.assign({}, current, change.edit);
+}
+
+// Works out what to show: the database's data with this phone's waiting changes on top.
+function refreshData() {
+  const data = { doses: Object.assign({}, server.doses), medicines: Object.assign({}, server.medicines), profiles: Object.assign({}, server.profiles) };
+  for (const change of myChanges()) {
+    const [list, id] = change.path.split("/");
+    const next = changed(data[list][id], change);
+    if (next) data[list][id] = next;
   }
-  outbox.push(Object.assign({ queuedAt: Date.now() }, change));
-  storeOutbox();
+  state.logs = Object.entries(data.doses).filter(([, d]) => !d.deletedAt).map(([id, d]) => ({
+    id, medId: d.medId, at: d.at, updatedAt: d.updatedAt,
+    text: [d.amount, d.note].filter(Boolean).join(" · "),
+    backdated: Math.abs(d.at - d.createdAt) > 120000,
+  }));
+  const meds = {};
+  for (const med of DEFAULT_MEDS) meds[med.id] = med;
+  for (const [id, med] of Object.entries(data.medicines)) meds[id] = Object.assign({ id }, med);
+  state.meds = Object.values(meds).sort((a, b) => (a.order || 0) - (b.order || 0) || (a.id < b.id ? -1 : 1));
+  state.profile = data.profiles[uid] || null;
+}
+
+// ---- Saving ----
+// Each change is one record. It waits in the outbox until the database confirms it.
+function saveChange(path, change) {
+  const waiting = Object.assign({ key: newId(), uid, path, queuedAt: Date.now() }, change);
+  changeOutbox(list => list.concat(waiting));
+  refreshData();
   sendOutbox();
 }
 
-function showDataChange(change) {
-  const next = applyChange({ logs: state.logs, customMeds: state.customMeds }, change);
-  state.logs = next.logs;
-  state.customMeds = next.customMeds;
-}
+const newId = () => Date.now().toString() + Math.random().toString(36).slice(2, 6);
 
-// Sends waiting changes one at a time, oldest first. Anything that fails stays
-// in the outbox and is tried again.
+let sending = false;
+let refused = false; // the database said no to a waiting change
+
+const canSend = () => user && user.uid === uid && connected && allLoaded() && !newerData();
+
+// Oldest first. Anything that fails stays in the outbox and is tried again. It holds
+// back later changes to the same record, but not changes to other records.
 async function sendOutbox() {
-  if (!db || sending) return;
+  if (sending || !canSend()) return;
   sending = true;
-  try {
-    while (outbox.length) {
-      const change = outbox[0];
-      const result = await db.ref("medtracker").transaction(current => applyChange(current, change), undefined, false);
-      if (!result.committed) break;
-      outbox.shift();
-      storeOutbox();
-      render();
+  const held = new Set();
+  let anyRefused = false;
+  for (;;) {
+    const change = canSend() && myChanges().find(c => !held.has(c.path));
+    if (!change) break;
+    let done = false;
+    try {
+      const result = await db.ref("v2/" + change.path).transaction(current => changed(current, change), undefined, false);
+      const now = result.snapshot.val();
+      done = result.committed || now !== null; // not committed: already saved, or a later edit has won
+      if (now !== null && change.uid === uid) {
+        const [list, id] = change.path.split("/");
+        server[list] = Object.assign({}, server[list], { [id]: now });
+      }
+    } catch (e) {
+      if (/permission.denied/i.test(e.code + " " + e.message)) anyRefused = true;
+      console.error("Save failed, will retry:", e);
     }
-  } catch (e) {
-    console.error("Save failed, will retry:", e);
+    if (done) changeOutbox(list => list.filter(c => c.key !== change.key));
+    else held.add(change.path);
+    refreshData();
+    render();
   }
   sending = false;
+  if (refused !== anyRefused) { refused = anyRefused; render(); }
 }
 
-function loadDataLocal() {
-  try {
-    const raw = localStorage.getItem(STORAGE_NAME);
-    if (raw) {
-      const d = JSON.parse(raw);
-      state.logs = d.logs || [];
-      state.customMeds = d.customMeds || [];
+// Changes version 1 had not finished sending when the phone updated.
+function carryOverOldOutbox() {
+  const old = stored(OLD_OUTBOX_KEY);
+  if (!Array.isArray(old) || !old.length) return;
+  const moved = old.map(change => {
+    const when = change.queuedAt || Date.now();
+    const stamp = { updatedAt: when, updatedBy: uid };
+    const base = { key: newId(), uid, queuedAt: when };
+    if (change.type === "addLog") {
+      const { id, medId, time, note } = change.log;
+      const dose = Object.assign({ medId, at: Date.parse(time), by: uid, createdAt: when }, stamp);
+      if (note) dose.note = note;
+      return Object.assign(base, { path: "doses/" + id, create: dose });
     }
-  } catch(e) { console.error(e); }
+    // The dose itself is still in version 1's history, so this waits until step 3 brings it across.
+    if (change.type === "deleteLog") return Object.assign(base, { path: "doses/" + change.id, edit: Object.assign({ deletedAt: when }, stamp) });
+    if (change.type === "addMed") {
+      const { id, name, color, icon, maxIn24h, minHoursApart } = change.med;
+      const med = Object.assign({ name, colour: color, emoji: icon, order: nextOrder() }, stamp);
+      if (maxIn24h) med.max24h = maxIn24h;
+      if (minHoursApart) med.gapHours = minHoursApart;
+      return Object.assign(base, { path: "medicines/" + id, create: med });
+    }
+    return null;
+  }).filter(Boolean);
+  changeOutbox(list => list.concat(moved));
+  // Only forget the old ones once the new ones are safely stored. Doing this twice is harmless.
+  if (!storageFailed) localStorage.removeItem(OLD_OUTBOX_KEY);
 }
 
-function initFirebaseListener() {
-  if (!db) return;
-  db.ref("medtracker").on("value", (snapshot) => {
-    const d = snapshot.val();
-    if (d) showData(d);
-    state.firebaseConnected = true;
-    render();
-  }, (err) => {
-    console.error("Firebase read error:", err);
-    state.firebaseConnected = false;
-    loadDataLocal();
-    render();
-  });
+const nextOrder = () => Math.max(...allMeds().map(m => m.order || 0)) + 1;
 
-  // Connection status
-  db.ref(".info/connected").on("value", (snap) => {
-    state.firebaseConnected = snap.val() === true;
-    if (state.firebaseConnected) sendOutbox();
-    render();
+// ---- Listening to the database ----
+let connected = false;
+let lostAt = Date.now(); // when the connection was last lost
+let listeners = [];
+let attached = 0;        // counts up, so replies to an earlier attempt are ignored
+let listening = false;
+let loaded = {};
+let triedFreshLogin = false;
+
+const allLoaded = () => ["meta", "doses", "medicines", "profiles"].every(part => part in loaded);
+const newerData = () => loaded.meta > SCHEMA;
+
+function listen(path, got) {
+  const attempt = attached;
+  const ref = db.ref("v2/" + path);
+  listeners.push(ref);
+  ref.on("value", snap => { if (attempt === attached) got(snap.val()); }, () => { if (attempt === attached) onDenied(); });
+}
+
+function attach() {
+  if (!db || !user || listening) return;
+  listening = true;
+  let started = false;
+  listen("members/" + uid + "/active", active => {
+    if (active !== true) return noAccess();
+    if (started) return;
+    started = true;
+    listen("meta/schema", v => got("meta", v || SCHEMA));
+    for (const list of ["doses", "medicines", "profiles"]) listen(list, v => got(list, v || {}));
   });
+}
+
+function detach() {
+  attached++;
+  listening = false;
+  listeners.forEach(ref => ref.off());
+  listeners = [];
+  loaded = {};
+}
+
+function got(part, value) {
+  const first = !allLoaded();
+  loaded[part] = part === "meta" ? value : true;
+  if (part !== "meta") server[part] = value;
+  if (allLoaded()) {
+    saveCopy();
+    if (first) {
+      triedFreshLogin = false;
+      refreshData();
+      carryOverOldOutbox();
+      if (state.screen !== "forgot") state.screen = "app";
+    }
+    sendOutbox();
+  }
+  refreshData();
+  render();
+}
+
+// The database refused to let us read. Try once more with a fresh login before believing it.
+function onDenied() {
+  detach();
+  if (triedFreshLogin) return noAccess();
+  triedFreshLogin = true;
+  user.getIdToken(true).then(attach, e => console.error(e)); // no signal: the timer tries again
+}
+
+function noAccess() {
+  detach();
+  clearCopy();
+  refreshData();
+  state.screen = "noAccess";
+  render();
+}
+
+// ---- Signing in and out ----
+function onSignedIn(who) {
+  user = who;
+  if (uid !== who.uid) {
+    detach();
+    clearCopy();
+    uid = who.uid;
+    triedFreshLogin = false;
+    state.view = "home";
+    if (state.screen !== "forgot") state.screen = "loading";
+  }
+  refreshData();
+  attach();
+  render();
+}
+
+function onSignedOut() {
+  detach();
+  if (uid && !state.notice) state.notice = "Please sign in again.";
+  user = null;
+  uid = null;
+  clearCopy();
+  refreshData();
+  if (state.screen !== "forgot") state.screen = "signIn";
+  render();
+}
+
+async function signOut() {
+  state.notice = "You're signed out.";
+  detach(); // stop listening first, so the database has nothing to refuse
+  try { await auth.signOut(); }
+  catch (e) { console.error(e); state.notice = ""; attach(); render(); }
 }
 
 // ---- Helpers ----
@@ -479,13 +689,13 @@ function toLocalDatetime(date) {
 
 function dosesInLast24h(medId) {
   const cutoff = Date.now() - 24 * 60 * 60 * 1000;
-  return state.logs.filter(l => l.medId === medId && new Date(l.time).getTime() > cutoff);
+  return state.logs.filter(l => l.medId === medId && l.at > cutoff);
 }
 
 function getLastDose(medId) {
   return state.logs
     .filter(l => l.medId === medId)
-    .sort((a, b) => new Date(b.time) - new Date(a.time))[0] || null;
+    .sort((a, b) => b.at - a.at)[0] || null;
 }
 
 function timeSince(iso) {
@@ -522,16 +732,15 @@ function nextDoseCountdown(medId) {
   let constraints = [];
 
   // Constraint 1: min hours apart from last dose
-  if (last && med.minHoursApart) {
-    const gapClear = new Date(last.time).getTime() + med.minHoursApart * 3600000;
+  if (last && med.gapHours) {
+    const gapClear = last.at + med.gapHours * 3600000;
     if (gapClear > Date.now()) constraints.push(gapClear);
   }
 
-  // Constraint 2: 24h rolling window — oldest dose falls off
-  if (med.maxIn24h && recent.length >= med.maxIn24h) {
-    const sorted = recent.sort((a, b) => new Date(a.time) - new Date(b.time));
-    const oldest = sorted[0];
-    const slotOpens = new Date(oldest.time).getTime() + 24 * 3600000;
+  // Constraint 2: 24h rolling window. Over the maximum, more than one dose has to drop out first.
+  if (med.max24h && recent.length >= med.max24h) {
+    const sorted = recent.sort((a, b) => a.at - b.at);
+    const slotOpens = sorted[recent.length - med.max24h].at + 24 * 3600000;
     if (slotOpens > Date.now()) constraints.push(slotOpens);
   }
 
@@ -550,97 +759,382 @@ function nextDoseCountdown(medId) {
   return { text: timeStr, clock: clockStr };
 }
 
+// Everything typed goes through this before it is shown, including inside value="".
 function escHtml(s) {
-  const div = document.createElement("div");
-  div.textContent = s;
-  return div.innerHTML;
+  return String(s == null ? "" : s).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
 }
 
 // ---- Actions ----
 function logDose() {
-  const time = state.doseTime ? new Date(state.doseTime).toISOString() : new Date().toISOString();
-  const isBackdated = state.doseTime && Math.abs(new Date(state.doseTime).getTime() - Date.now()) > 120000;
-  const entry = {
-    id: Date.now().toString() + Math.random().toString(36).slice(2, 6),
-    medId: state.selectedMedId,
-    time: time,
-    note: state.doseNote.trim(),
-    backdated: isBackdated || false,
-  };
-  saveChange({ type: "addLog", log: entry });
+  const now = Date.now();
+  const at = state.doseTime ? new Date(state.doseTime).getTime() : now;
+  if (at > now) {
+    state.timeError = "That time is in the future";
+    render();
+    return;
+  }
+  const dose = { medId: state.selectedMedId, at, by: uid, createdAt: now, updatedAt: now, updatedBy: uid };
+  const note = state.doseNote.trim();
+  if (note) dose.note = note;
+  saveChange("doses/" + newId(), { create: dose });
   state.doseNote = "";
   state.doseTime = "";
+  state.timeError = "";
   state.selectedMedId = null;
   state.view = "home";
   render();
 }
 
+// Hides the dose. It stays in the database and can be put back.
 function deleteLog(id) {
   state.confirmDeleteId = null;
-  saveChange({ type: "deleteLog", id: id });
+  const log = state.logs.find(l => l.id === id);
+  if (log) {
+    // Always later than the version on screen, even if this phone's clock is behind the other's.
+    const now = Math.max(Date.now(), log.updatedAt + 1);
+    saveChange("doses/" + id, { edit: { deletedAt: now, updatedAt: now, updatedBy: uid } });
+  }
   render();
 }
 
 function addCustomMed() {
   const name = state.newMedName.trim();
   if (!name) return;
-  const med = {
-    id: "custom-" + Date.now(),
-    name: name,
-    color: CUSTOM_COLORS[state.customMeds.length % CUSTOM_COLORS.length],
-    icon: "💊",
-    maxIn24h: state.newMedMax ? parseInt(state.newMedMax) : null,
-    minHoursApart: state.newMedInterval ? parseInt(state.newMedInterval) : null,
-  };
-  saveChange({ type: "addMed", med: med });
-  state.newMedName = "";
-  state.newMedMax = "";
-  state.newMedInterval = "";
-  state.showAddMed = false;
+  const max = Number(state.newMedMax || 0);
+  const gap = Number(state.newMedInterval || 0);
+  if (max < 0 || max > 100 || max % 1) state.newMedError = "Max doses must be a whole number up to 100";
+  else if (gap < 0 || gap > 720 || gap * 2 % 1) state.newMedError = "Hours between doses must be up to 720, in whole or half hours";
+  else {
+    const custom = allMeds().length - DEFAULT_MEDS.length;
+    const med = { name, colour: CUSTOM_COLORS[custom % CUSTOM_COLORS.length], emoji: "💊", order: nextOrder(), updatedAt: Date.now(), updatedBy: uid };
+    if (max) med.max24h = max;
+    if (gap) med.gapHours = gap;
+    saveChange("medicines/custom-" + newId(), { create: med });
+    state.newMedName = "";
+    state.newMedMax = "";
+    state.newMedInterval = "";
+    state.newMedError = "";
+    state.showAddMed = false;
+  }
   render();
+}
+
+function saveNames(firstName, surname) {
+  saveChange("profiles/" + uid, { replace: { firstName, surname } });
 }
 
 // ---- Render ----
 function render() {
   const app = document.getElementById("app");
-  if (state.view === "log" && state.selectedMedId) {
-    app.innerHTML = renderLogView();
-  } else {
-    app.innerHTML = renderHomeView();
+  const inApp = state.screen === "app";
+  const name = !inApp ? state.screen : !state.profile ? "names" : state.view;
+  // Anything being typed in is drawn once and then left alone. Redrawing it would
+  // close the keyboard and lose what was typed or AutoFilled.
+  const med = name === "log" && allMeds().find(m => m.id === state.selectedMedId);
+  const drawn = med ? "log " + med.id : name === "home" && state.showAddMed ? "add medicine " + state.newMedError : name;
+  const same = app.dataset.screen === drawn;
+  app.dataset.screen = drawn;
+  if (med) {
+    if (!same) { app.innerHTML = renderLogView(med); attachEvents(); }
+    updateLogView(med);
+    return;
   }
-  attachEvents();
+  if (name === "home" || name === "log") {
+    if (same && state.showAddMed) return;
+    // Only if something changed, so a tap is not lost to a redraw that makes no difference.
+    const html = renderHomeView();
+    if (same && html === homeHtml) return;
+    homeHtml = html;
+    app.innerHTML = html;
+    attachEvents();
+    return;
+  }
+  if (same) return;
+  const [html, bind] = FORMS[name]();
+  app.innerHTML = html;
+  if (bind) bind();
+}
+
+let homeHtml = "";
+
+const el = id => document.getElementById(id);
+
+const initials = p => p ? [p.firstName, p.surname].map(n => Array.from(n.trim())[0] || "").join("").toUpperCase() : "";
+
+function syncStatus() {
+  const online = connected && navigator.onLine !== false && allLoaded();
+  // Only mention waiting changes when they are really held up, not during a normal save.
+  const mine = myChanges();
+  const heldUp = mine.length && (!online || refused || Date.now() - mine[0].queuedAt > 5000);
+  const waiting = heldUp ? ` · ${mine.length} waiting to save` : "";
+  if (online) return '<span class="sync-dot online"></span> Synced' + waiting;
+  const givenUp = navigator.onLine === false || Date.now() - lostAt > 5000;
+  const label = givenUp && lastSynced ? "Offline, last synced " + whenSynced() : "Reconnecting…";
+  return `<span class="sync-dot offline"></span> ${label}${waiting}`;
+}
+
+function whenSynced() {
+  const day = formatDate(lastSynced);
+  return (day === "Today" ? "" : day + " ") + formatTime(lastSynced);
+}
+
+const banner = (title, text) => `<div class="setup-banner"><strong>${title}</strong>${text}</div>`;
+
+function banners() {
+  let html = "";
+  if (newerData()) html += banner("This app is out of date", "Close it completely and open it again. Anything you log until then waits on this phone.");
+  if (refused) html += banner("A change could not be saved", "It is kept on this phone and will be tried again. Check that this phone's date and time are set automatically.");
+  if (storageFailed) html += banner("This phone's storage is full", "Keep the app open until everything has saved.");
+  return html;
+}
+
+// ---- Sign-in, password and account screens ----
+// Real forms with the names iPhone's Passwords app looks for. Pasting is never blocked.
+const title = '<div class="hero"><h1>Meds Tracker</h1></div>';
+
+const emailField = value => `
+  <div class="field-group">
+    <label class="field-label" for="email">Email</label>
+    <input class="text-input" id="email" name="username" type="email" inputmode="email" autocomplete="username"
+      autocapitalize="none" autocorrect="off" spellcheck="false" required value="${escHtml(value)}">
+  </div>`;
+
+const passwordField = (label, kind) => `
+  <div class="field-group">
+    <label class="field-label" for="password">${label}</label>
+    <div class="password-wrap">
+      <input class="text-input" id="password" name="${kind}" type="password" autocomplete="${kind}"
+        autocapitalize="none" autocorrect="off" spellcheck="false" required>
+      <button class="show-btn" id="showPassword" type="button" aria-controls="password" aria-label="Show password">Show</button>
+    </div>
+  </div>`;
+
+function showPassword(show) {
+  el("password").type = show ? "text" : "password";
+  el("showPassword").textContent = show ? "Hide" : "Show";
+  el("showPassword").setAttribute("aria-label", show ? "Hide password" : "Show password");
+}
+
+// Runs a form's work once per press, and shows what went wrong in plain words.
+function onSubmit(formId, busyText, work) {
+  const form = el(formId);
+  const button = form.querySelector("[type=submit]");
+  const label = button.textContent;
+  if (el("showPassword")) el("showPassword").addEventListener("click", () => showPassword(el("password").type === "password"));
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (button.disabled) return;
+    if (el("showPassword")) showPassword(false); // hidden again before it is sent, so it can be saved
+    el("formError").textContent = "";
+    button.disabled = true;
+    button.textContent = busyText;
+    try { await work(); }
+    catch (e) {
+      if (form.isConnected) el("formError").textContent = authMessage(e);
+    }
+    button.disabled = false;
+    button.textContent = label;
+  });
+}
+
+function authMessage(e) {
+  switch (e.code) {
+    case "auth/invalid-credential":
+    case "auth/invalid-login-credentials":
+    case "auth/wrong-password":
+    case "auth/user-not-found": return "That email or password isn't right.";
+    case "auth/invalid-email": return "That doesn't look like an email address.";
+    case "auth/user-disabled": return "This account has been turned off.";
+    case "auth/too-many-requests": return "Too many tries. Wait a few minutes, or use Forgotten password.";
+    case "auth/network-request-failed": return "No signal. Try again when you're back online.";
+    case "auth/weak-password":
+    case "auth/password-does-not-meet-requirements": return "That password is too weak. Make it longer, or use the one iPhone suggests.";
+    case "auth/expired-action-code":
+    case "auth/invalid-action-code": return "This link has expired or has already been used.";
+    default: console.error(e); return "Something went wrong. Try again.";
+  }
+}
+
+const FORMS = {
+  loading: () => ['<div class="loading-screen"><p>Loading…</p></div>'],
+
+  signIn: () => [`
+    ${title}
+    ${state.notice ? `<div class="setup-banner" role="status">${escHtml(state.notice)}</div>` : ""}
+    ${outbox.length ? banner(`${outbox.length} waiting to save`, "Kept on this phone. Sign in with the same account to save it.") : ""}
+    <form class="form-card" id="signInForm" method="post">
+      <h2>Sign in</h2>
+      ${emailField(state.email)}
+      ${passwordField("Password", "current-password")}
+      <p class="form-error" id="formError" role="alert"></p>
+      <button class="log-btn main-btn" type="submit">Sign in</button>
+      <button class="link-btn" id="forgotBtn" type="button">Forgotten password</button>
+    </form>`, () => {
+      state.notice = "";
+      onSubmit("signInForm", "Signing in…", () => auth.signInWithEmailAndPassword(el("email").value.trim(), el("password").value));
+      el("forgotBtn").addEventListener("click", () => { state.email = el("email").value; state.screen = "forgot"; render(); });
+    }],
+
+  forgot: () => [`
+    ${title}
+    <form class="form-card" id="forgotForm" method="post">
+      <h2>Forgotten password</h2>
+      <p>We'll email you a link to choose a new one.</p>
+      ${emailField(state.email)}
+      <p class="form-error" id="formError" role="alert"></p>
+      <button class="log-btn main-btn" type="submit">Email me a link</button>
+      <button class="link-btn" id="backToSignIn" type="button">Back to sign in</button>
+    </form>`, () => {
+      const back = () => { state.email = el("email") ? el("email").value : state.email; state.screen = !user ? "signIn" : allLoaded() ? "app" : "loading"; render(); };
+      el("backToSignIn").addEventListener("click", back);
+      onSubmit("forgotForm", "Sending…", async () => {
+        state.email = el("email").value.trim();
+        try { await auth.sendPasswordResetEmail(state.email); }
+        catch (e) { if (e.code !== "auth/user-not-found") throw e; } // never reveal who has an account
+        el("forgotForm").outerHTML = `
+          <div class="form-card" id="linkSent" role="status">
+            <h2>Check your email</h2>
+            <p>If ${escHtml(state.email)} has an account, a link is on its way. It works once and expires after an hour. If you can't see it, check your junk folder.</p>
+            <button class="log-btn main-btn" id="backToSignIn" type="button">Back to sign in</button>
+          </div>`;
+        el("backToSignIn").addEventListener("click", back);
+      });
+    }],
+
+  // Opened from the link in the reset email, so the new password is saved for this website.
+  reset: () => [`
+    ${title}
+    <div class="form-card" id="resetCard"><p>Checking your link…</p></div>`, async () => {
+      let email;
+      try { email = await auth.verifyPasswordResetCode(resetCode); }
+      catch (e) {
+        const bad = /action-code/.test(e.code);
+        el("resetCard").innerHTML = `
+          <h2>${bad ? "This link no longer works" : "Couldn't check your link"}</h2>
+          <p>${escHtml(authMessage(e))}</p>
+          <button class="log-btn main-btn" id="resetAgain" type="button">${bad ? "Send a new link" : "Try again"}</button>`;
+        el("resetAgain").addEventListener("click", () => bad ? leaveReset("forgot") : location.reload());
+        return;
+      }
+      el("resetCard").outerHTML = `
+        <form class="form-card" id="resetForm" method="post">
+          <h2>Choose a new password</h2>
+          <div class="field-group">
+            <label class="field-label" for="email">Email</label>
+            <input class="text-input" id="email" name="username" type="email" autocomplete="username" readonly value="${escHtml(email)}">
+          </div>
+          ${passwordField("New password", "new-password")}
+          <p class="form-error" id="formError" role="alert"></p>
+          <button class="log-btn main-btn" type="submit">Save new password</button>
+        </form>`;
+      onSubmit("resetForm", "Saving…", async () => {
+        await auth.confirmPasswordReset(resetCode, el("password").value);
+        // A real page change after sending the form is what prompts Safari to save the password.
+        location.replace(location.pathname + "?reset=done");
+      });
+    }],
+
+  noAccess: () => [`
+    ${title}
+    <div class="form-card">
+      <h2>No access</h2>
+      <p>This account doesn't have access.</p>
+      <p>${escHtml(user && user.email)}</p>
+      <button class="log-btn main-btn" id="tryAgain" type="button">Try again</button>
+      <button class="link-btn" id="signOutBtn" type="button">Sign out</button>
+    </div>`, () => {
+      el("tryAgain").addEventListener("click", () => { state.screen = "loading"; render(); attach(); });
+      el("signOutBtn").addEventListener("click", signOut);
+    }],
+
+  names: () => [`
+    ${title}
+    ${namesForm("What's your name?", "So you can both see who logged each dose.", { firstName: "", surname: "" })}`,
+    bindNames],
+
+  account: () => [`
+    <div class="sub-header fade-in">
+      <button class="back-btn" id="backBtn">← Back</button>
+      <h2>Your account</h2>
+    </div>
+    ${namesForm("Your name", user && user.email || "", state.profile)}
+    <div class="form-card" id="signOutCard">
+      <h2>Sign out</h2>
+      <p>You only need to do this if someone else will use this phone.</p>
+      <button class="log-btn main-btn" id="signOutBtn" type="button">Sign out</button>
+    </div>
+    <p class="version">Version ${APP_VERSION}</p>`, () => {
+      el("backBtn").addEventListener("click", () => { state.view = "home"; render(); });
+      bindNames();
+      el("signOutBtn").addEventListener("click", askToSignOut);
+    }],
+};
+
+const namesForm = (heading, text, names) => `
+  <form class="form-card" id="namesForm" method="post">
+    <h2>${escHtml(heading)}</h2>
+    <p>${escHtml(text)}</p>
+    <div class="field-group">
+      <label class="field-label" for="firstName">First name</label>
+      <input class="text-input" id="firstName" name="given-name" autocomplete="given-name" maxlength="50" required value="${escHtml(names.firstName)}">
+    </div>
+    <div class="field-group">
+      <label class="field-label" for="surname">Surname</label>
+      <input class="text-input" id="surname" name="family-name" autocomplete="family-name" maxlength="50" required value="${escHtml(names.surname)}">
+    </div>
+    <p class="form-error" id="formError" role="alert"></p>
+    <button class="log-btn main-btn" type="submit">Save</button>
+  </form>`;
+
+function bindNames() {
+  onSubmit("namesForm", "Saving…", async () => {
+    const [first, last] = [el("firstName").value.trim(), el("surname").value.trim()];
+    if (!first || !last) { el("formError").textContent = "Enter both names."; return; }
+    saveNames(first, last);
+    state.view = "home";
+    render();
+  });
+}
+
+// Gives a waiting dose a last chance to save, then warns if it is still waiting.
+async function askToSignOut() {
+  const button = el("signOutBtn");
+  button.disabled = true;
+  if (myChanges().length) await Promise.race([sendOutbox(), new Promise(done => setTimeout(done, 3000))]);
+  const n = myChanges().length;
+  if (!n) return signOut();
+  if (!el("signOutCard")) return;
+  el("signOutCard").innerHTML = `
+    <h2>${n} waiting to save</h2>
+    <p>${n === 1 ? "It hasn't" : "They haven't"} reached the other phone yet. If you sign out now, ${n === 1 ? "it stays" : "they stay"} on this phone and will only be saved when you sign in here again.</p>
+    <button class="log-btn main-btn" id="staySignedIn" type="button">Stay signed in</button>
+    <button class="link-btn" id="signOutAnyway" type="button">Sign out anyway</button>`;
+  el("staySignedIn").addEventListener("click", () => { state.view = "home"; render(); });
+  el("signOutAnyway").addEventListener("click", signOut);
 }
 
 function renderHomeView() {
   const meds = allMeds();
-  const isOnline = db && state.firebaseConnected;
-  // Only mention waiting changes when they are really held up, not during a normal save.
-  const heldUp = db && outbox.length && (!state.firebaseConnected || Date.now() - outbox[0].queuedAt > 5000);
-  const waiting = heldUp ? ` · ${outbox.length} waiting to save` : "";
-  const modeLabel = db
-    ? (isOnline ? '<span class="sync-dot online"></span> Synced' : '<span class="sync-dot offline"></span> Reconnecting…')
-    : '<span class="sync-dot offline"></span> Offline mode';
-
   let quickCards = meds.map(med => {
     const last = getLastDose(med.id);
     const recent = dosesInLast24h(med.id);
-    const atMax = med.maxIn24h && recent.length >= med.maxIn24h;
+    const atMax = med.max24h && recent.length >= med.max24h;
     const countdown = nextDoseCountdown(med.id);
-    const pct = med.maxIn24h ? Math.min(100, (recent.length / med.maxIn24h) * 100) : 0;
-    const barColor = atMax ? "var(--danger)" : med.color;
+    const pct = med.max24h ? Math.min(100, (recent.length / med.max24h) * 100) : 0;
+    const barColor = atMax ? "var(--danger)" : escHtml(med.colour);
 
     return `
-      <button class="quick-card" data-med="${med.id}" style="border-top-color: ${med.color}">
+      <button class="quick-card" data-med="${escHtml(med.id)}" style="border-top-color: ${escHtml(med.colour)}">
         <div class="quick-top">
-          <span class="icon">${med.icon}</span>
-          <span class="name" style="color: ${med.color}">${escHtml(med.name)}</span>
+          <span class="icon">${escHtml(med.emoji)}</span>
+          <span class="name" style="color: ${escHtml(med.colour)}">${escHtml(med.name)}</span>
         </div>
-        <span class="quick-last">${last ? timeSince(last.time) : "No doses logged"}</span>
-        ${med.maxIn24h ? `
+        <span class="quick-last">${last ? timeSince(last.at) : "No doses logged"}</span>
+        ${med.max24h ? `
           <div class="dose-bar-wrap">
             <div class="dose-bar" style="width: ${pct}%; background: ${barColor}"></div>
           </div>
-          <span class="dose-bar-label">${recent.length}/${med.maxIn24h} in 24h</span>
+          <span class="dose-bar-label">${recent.length}/${med.max24h} in 24h</span>
         ` : ""}
         ${countdown ? `<span class="quick-countdown">Next dose in ${countdown.text} (${countdown.clock})</span>` : ""}
       </button>
@@ -656,7 +1150,7 @@ function renderHomeView() {
   // History
   const grouped = {};
   state.logs.forEach(log => {
-    const key = new Date(log.time).toDateString();
+    const key = new Date(log.at).toDateString();
     if (!grouped[key]) grouped[key] = [];
     grouped[key].push(log);
   });
@@ -667,25 +1161,25 @@ function renderHomeView() {
     historyHtml = '<p class="empty-text">No doses logged yet. Tap a medication above to get started.</p>';
   } else {
     sortedDays.forEach(day => {
-      historyHtml += `<div class="day-label">${formatDate(grouped[day][0].time)}</div>`;
-      grouped[day].sort((a, b) => new Date(b.time) - new Date(a.time)).forEach(log => {
-        const med = allMeds().find(m => m.id === log.medId) || { name: log.medId, color: "#888", icon: "💊" };
+      historyHtml += `<div class="day-label">${formatDate(grouped[day][0].at)}</div>`;
+      grouped[day].sort((a, b) => b.at - a.at).forEach(log => {
+        const med = allMeds().find(m => m.id === log.medId) || { name: log.medId, colour: "#888888", emoji: "💊" };
         const deleteCol = state.confirmDeleteId === log.id
           ? `<div class="confirm-wrap">
-               <button class="confirm-yes" data-delete-confirm="${log.id}">Delete</button>
+               <button class="confirm-yes" data-delete-confirm="${escHtml(log.id)}">Delete</button>
                <button class="confirm-no" data-delete-cancel>Keep</button>
              </div>`
-          : `<button class="del-btn" data-delete="${log.id}">×</button>`;
+          : `<button class="del-btn" data-delete="${escHtml(log.id)}">×</button>`;
 
         historyHtml += `
           <div class="log-row">
-            <div class="log-dot" style="background: ${med.color}"></div>
+            <div class="log-dot" style="background: ${escHtml(med.colour)}"></div>
             <div class="log-info">
               <div class="log-top-row">
                 <span class="log-med-name">${escHtml(med.name)}</span>
-                <span class="log-time">${formatTime(log.time)}</span>
+                <span class="log-time">${formatTime(log.at)}</span>
               </div>
-              ${log.note ? `<span class="log-note">${escHtml(log.note)}</span>` : ""}
+              ${log.text ? `<span class="log-note">${escHtml(log.text)}</span>` : ""}
               ${log.backdated ? `<span class="log-backdated">⏪ Backdated</span>` : ""}
             </div>
             ${deleteCol}
@@ -703,14 +1197,15 @@ function renderHomeView() {
         <div class="modal fade-in">
           <h3>Add Medication</h3>
           <div class="field-group">
-            <input class="text-input" id="newMedName" placeholder="Medication name" value="${escHtml(state.newMedName)}">
+            <input class="text-input" id="newMedName" maxlength="100" placeholder="Medication name" value="${escHtml(state.newMedName)}">
           </div>
           <div class="field-group">
             <input class="text-input" id="newMedMax" type="number" inputmode="numeric" placeholder="Max doses in 24h (optional)" value="${escHtml(state.newMedMax)}">
           </div>
           <div class="field-group">
-            <input class="text-input" id="newMedInterval" type="number" inputmode="numeric" placeholder="Min hours between doses (optional)" value="${escHtml(state.newMedInterval)}">
+            <input class="text-input" id="newMedInterval" type="number" inputmode="decimal" placeholder="Min hours between doses (optional)" value="${escHtml(state.newMedInterval)}">
           </div>
+          ${state.newMedError ? `<p class="form-error" role="alert">${escHtml(state.newMedError)}</p>` : ""}
           <div class="modal-actions">
             <button class="cancel-btn" id="cancelAddMed">Cancel</button>
             <button class="add-btn" id="confirmAddMed">Add</button>
@@ -720,22 +1215,13 @@ function renderHomeView() {
     `;
   }
 
-  let setupBanner = "";
-  if (!db) {
-    setupBanner = `
-      <div class="setup-banner">
-        <strong>📴 Running in offline mode</strong>
-        Data is saved on this device only. To sync between phones, follow the Firebase setup instructions.
-      </div>
-    `;
-  }
-
   return `
     <div class="hero">
       <h1>Meds Tracker</h1>
-      <p>${modeLabel}${waiting}</p>
+      <p>${syncStatus()}</p>
+      <button class="account-btn" id="accountBtn" aria-label="Your account">${escHtml(initials(state.profile))}</button>
     </div>
-    ${setupBanner}
+    ${banners()}
     <div class="quick-grid">${quickCards}</div>
     <div class="history-section">
       <h2 class="history-title">History</h2>
@@ -745,25 +1231,22 @@ function renderHomeView() {
   `;
 }
 
-function renderLogView() {
-  const med = allMeds().find(m => m.id === state.selectedMedId);
-  if (!med) { state.view = "home"; return renderHomeView(); }
-
+// The counts, warnings and button on the log screen. These keep up with the clock
+// and the other phone while the boxes are left alone.
+function updateLogView(med) {
   const recent = dosesInLast24h(med.id);
   const last = getLastDose(med.id);
-  const wait = last ? timeUntilSafe(last.time, med.minHoursApart) : null;
-  const atMax = med.maxIn24h && recent.length >= med.maxIn24h;
+  const wait = last ? timeUntilSafe(last.at, med.gapHours) : null;
+  const atMax = med.max24h && recent.length >= med.max24h;
   const countdown = nextDoseCountdown(med.id);
 
-  const nowStr = toLocalDatetime();
-
   let safetyHtml = "";
-  if (med.maxIn24h) {
+  if (med.max24h) {
     const countColor = atMax ? "var(--danger)" : "var(--safe)";
     safetyHtml += `
       <div class="safety-row">
         <span class="label">Doses in last 24h</span>
-        <span class="value" style="color: ${countColor}">${recent.length} / ${med.maxIn24h}</span>
+        <span class="value" style="color: ${countColor}">${recent.length} / ${med.max24h}</span>
       </div>
     `;
   }
@@ -771,7 +1254,7 @@ function renderLogView() {
     safetyHtml += `
       <div class="safety-row">
         <span class="label">Last dose</span>
-        <span class="value">${timeSince(last.time)}</span>
+        <span class="value">${timeSince(last.at)}</span>
       </div>
     `;
   }
@@ -794,7 +1277,7 @@ function renderLogView() {
     warningHtml += `
       <div class="warning-banner" style="background: var(--warning-bg); border-color: var(--warning-border);">
         <span class="warn-icon">⏳</span>
-        <span class="warn-text" style="color: #92400E;">Minimum ${med.minHoursApart}h gap not yet reached</span>
+        <span class="warn-text" style="color: #92400E;">Minimum ${med.gapHours}h gap not yet reached</span>
       </div>
     `;
   }
@@ -813,31 +1296,42 @@ function renderLogView() {
     ? "Max Reached — Log Anyway"
     : (countdown ? "Too Soon — Log Anyway" : "Log " + escHtml(med.name) + " Now");
 
+  const put = (id, html) => { if (el(id).dataset.html !== html) { el(id).innerHTML = html; el(id).dataset.html = html; } };
+  put("logSafety", safetyHtml + warningHtml);
+  put("timeError", escHtml(state.timeError));
+  put("logAction", `
+      <button class="${btnClass}" id="logDoseBtn" style="background: ${escHtml(med.colour)}">${btnLabel}</button>
+      ${hasRestriction ? '<p class="override-note">You can still log if advised by a doctor</p>' : ""}`);
+  el("logDoseBtn").onclick = logDose;
+  const time = el("doseTimeInput");
+  if (!state.doseTime && document.activeElement !== time) time.value = toLocalDatetime();
+}
+
+function renderLogView(med) {
   return `
     <div class="sub-header fade-in">
       <button class="back-btn" id="backBtn">← Back</button>
       <h2>Log ${escHtml(med.name)}</h2>
     </div>
-    <div class="log-card fade-in" style="border-left-color: ${med.color}">
-      <div class="med-icon">${med.icon}</div>
-      <div class="med-name" style="color: ${med.color}">${escHtml(med.name)}</div>
-      ${safetyHtml}
-      ${warningHtml}
+    <div class="log-card fade-in" style="border-left-color: ${escHtml(med.colour)}">
+      <div class="med-icon">${escHtml(med.emoji)}</div>
+      <div class="med-name" style="color: ${escHtml(med.colour)}">${escHtml(med.name)}</div>
+      <div id="logSafety"></div>
 
       <div class="field-group">
         <div class="field-label">When
           <button class="now-btn" id="setNowBtn">Now</button>
         </div>
-        <input class="datetime-input" type="datetime-local" id="doseTimeInput" value="${state.doseTime || nowStr}">
+        <input class="datetime-input" type="datetime-local" id="doseTimeInput" value="${escHtml(state.doseTime || toLocalDatetime())}">
+        <p class="form-error" id="timeError" role="alert"></p>
       </div>
 
       <div class="field-group">
         <div class="field-label">Note (optional)</div>
-        <input class="text-input" id="doseNoteInput" placeholder="e.g. 5ml, 2 puffs, 250mg" value="${escHtml(state.doseNote)}">
+        <input class="text-input" id="doseNoteInput" maxlength="2000" placeholder="e.g. 5ml, 2 puffs, 250mg" value="${escHtml(state.doseNote)}">
       </div>
 
-      <button class="${btnClass}" id="logDoseBtn" style="background: ${med.color}">${btnLabel}</button>
-      ${hasRestriction ? '<p class="override-note">You can still log if advised by a doctor</p>' : ""}
+      <div id="logAction"></div>
     </div>
   `;
 }
@@ -850,6 +1344,7 @@ function attachEvents() {
       state.selectedMedId = btn.dataset.med;
       state.doseTime = "";
       state.doseNote = "";
+      state.timeError = "";
       state.view = "log";
       render();
     });
@@ -859,28 +1354,27 @@ function attachEvents() {
   const backBtn = document.getElementById("backBtn");
   if (backBtn) backBtn.addEventListener("click", () => { state.view = "home"; render(); });
 
+  const accountBtn = document.getElementById("accountBtn");
+  if (accountBtn) accountBtn.addEventListener("click", () => { state.view = "account"; render(); });
+
   // Set Now button
   const nowBtn = document.getElementById("setNowBtn");
   if (nowBtn) nowBtn.addEventListener("click", () => {
     const input = document.getElementById("doseTimeInput");
-    if (input) { input.value = toLocalDatetime(); state.doseTime = ""; }
+    if (input) { input.value = toLocalDatetime(); state.doseTime = ""; state.timeError = ""; render(); }
   });
 
   // Dose time input
   const timeInput = document.getElementById("doseTimeInput");
-  if (timeInput) timeInput.addEventListener("change", (e) => { state.doseTime = e.target.value; });
+  if (timeInput) timeInput.addEventListener("change", (e) => { state.doseTime = e.target.value; state.timeError = ""; render(); });
 
   // Dose note input
   const noteInput = document.getElementById("doseNoteInput");
   if (noteInput) noteInput.addEventListener("input", (e) => { state.doseNote = e.target.value; });
 
-  // Log dose button
-  const logBtn = document.getElementById("logDoseBtn");
-  if (logBtn) logBtn.addEventListener("click", logDose);
-
   // Add med button
   const addMedBtn = document.getElementById("addMedBtn");
-  if (addMedBtn) addMedBtn.addEventListener("click", () => { state.showAddMed = true; render(); });
+  if (addMedBtn) addMedBtn.addEventListener("click", () => { state.showAddMed = true; state.newMedError = ""; render(); });
 
   // Cancel add med
   const cancelBtn = document.getElementById("cancelAddMed");
@@ -922,16 +1416,73 @@ function attachEvents() {
 }
 
 // ---- Refresh timers every 15s ----
-setInterval(() => { render(); sendOutbox(); }, 15000);
+function tick() {
+  if (connected && allLoaded()) markSynced();
+  attach(); // does nothing if already listening
+  sendOutbox();
+  render();
+}
 
 // ---- Init ----
-if (db) {
-  showData(null);
-  initFirebaseListener();
-} else {
-  loadDataLocal();
+const params = new URLSearchParams(location.search);
+const resetCode = params.get("mode") === "resetPassword" ? params.get("oobCode") : null;
+
+function leaveReset(screen) {
+  history.replaceState(null, "", location.pathname);
+  state.screen = screen;
+  render();
+  start();
 }
-render();
+
+function start() {
+  setInterval(tick, 15000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
+  addEventListener("offline", render);
+  addEventListener("online", () => db ? render() : location.reload()); // without Firebase's files, start again
+
+  // Open straight away with the copy on this phone. Firebase then checks the login.
+  const copy = stored(COPY_KEY);
+  if (copy && copy.uid && copy.profiles && copy.profiles[copy.uid]) {
+    uid = copy.uid;
+    server = { doses: copy.doses || {}, medicines: copy.medicines || {}, profiles: copy.profiles };
+    lastSynced = stored(SYNCED_KEY);
+    if (state.screen !== "forgot") state.screen = "app";
+    refreshData();
+  }
+  render();
+  setTimeout(render, 5100); // if still not connected by then, say "Offline"
+
+  if (!db) {
+    if (state.screen === "loading") el("app").innerHTML = `<div class="loading-screen"><p>Can't connect. Check your signal, then open the app again.</p></div>`;
+    return;
+  }
+  auth.onAuthStateChanged(who => who ? onSignedIn(who) : onSignedOut());
+  db.ref(".info/connected").on("value", snap => {
+    const was = connected;
+    connected = snap.val() === true;
+    if (was && !connected) {
+      if (allLoaded()) markSynced();
+      lostAt = Date.now();
+      setTimeout(render, 5100);
+    }
+    if (connected) sendOutbox();
+    render();
+  });
+}
+
+if (resetCode && auth) {
+  state.screen = "reset";
+  render();
+} else {
+  if (params.get("reset") === "done") {
+    history.replaceState(null, "", location.pathname);
+    state.notice = "Your new password is saved. If you use the app from your Home Screen, go back there to sign in.";
+  }
+  start();
+}
+
+// Keeps the page itself on the phone, so it opens with no signal. See sw.js.
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(e => console.error(e));
 </script>
 </body>
 </html>

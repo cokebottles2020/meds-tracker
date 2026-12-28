@@ -3,7 +3,7 @@
   "private": true,
   "description": "Automated tests only. The app itself has no build step.",
   "scripts": {
-    "test": "firebase emulators:exec --only database --project demo-meds-tracker \"playwright test --trace off\""
+    "test": "firebase emulators:exec --only auth,database --project demo-meds-tracker \"playwright test --trace off\""
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",

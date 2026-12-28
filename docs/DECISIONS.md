@@ -4,6 +4,39 @@ What was decided and why, newest first. `docs/SPEC.md` says how the app works no
 
 When a decision changes behaviour, update the spec and this file in the same pull request as the code.
 
+## 28 December 2026: version 2 storage, logins and offline copy (step 2)
+
+**Login** (asked for by the owner)
+
+| Decision | Why |
+|---|---|
+| A real form with `username`, `current-password` and `new-password`, pasting allowed, and a show password button | This is what iPhone's Passwords app looks for |
+| The password reset page is part of our own site, not Firebase's default page | The new password is saved under the website it is used on |
+| The reset page asks for the new password once, with a show button | iPhone fills or suggests it, so typing it twice only adds mistakes |
+| Wrong details and unknown emails get the same message | Nobody can find out who has an account |
+| Use a different email for the test account | Test and live share one web address, so Passwords would treat them as the same login |
+
+**Storage and offline** (made while building, for the owner to check)
+
+| Decision | Why |
+|---|---|
+| Signing out with a dose waiting keeps it on the phone for that person, after a warning | "History is never lost" outranks every other rule. The rest of the phone's copy is still cleared |
+| A small extra file, `sw.js`, keeps the page on the phone | Without it the history would be on the phone but the page could not open to show it |
+| The rules refuse a change older than the one stored | A save repeated after a bad signal could otherwise bring back a dose the other phone had deleted |
+| The rules refuse imported doses until step 3 | Nothing writes them yet, so there is no reason to allow them |
+| Built-in medicines live in the app until one is edited | No setup step, and two phones cannot both create them |
+| Names, sign out and version number sit behind an initials button | They need a home before Settings arrives in step 5. The rest of the look is unchanged |
+| A delete still waiting from version 1 is held until step 3 | The dose it refers to is not in version 2 until the history is brought across |
+
+**Fixed on the test page, still in the live app until go-live**
+
+| Fault | Now |
+|---|---|
+| After going over the 24-hour maximum with "Log anyway", the next dose showed as allowed too early | Waits until the count is really below the maximum, as the spec says |
+| A gap of 4.5 hours for an added medicine was saved as 4 | Half hours are kept |
+| Deleting the only dose left it showing on the other phone | It goes from both |
+| The screen redrew every 15 seconds and when data arrived, which could close the keyboard and lose part of a note | Boxes being typed in are left alone. Counts and warnings still update |
+
 ## 27 December 2026: test address and automated tests (step 1)
 
 | Decision | Why |
