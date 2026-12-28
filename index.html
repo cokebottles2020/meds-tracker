@@ -519,8 +519,9 @@ function nextDoseCountdown(medId) {
   // Constraint 2: 24h rolling window — oldest dose falls off
   if (med.maxIn24h && recent.length >= med.maxIn24h) {
     const sorted = recent.sort((a, b) => new Date(a.time) - new Date(b.time));
-    const oldest = sorted[0];
-    const slotOpens = new Date(oldest.time).getTime() + 24 * 3600000;
+    // Over the maximum, more than one dose has to drop out before the next is allowed
+    const lastToDrop = sorted[recent.length - med.maxIn24h];
+    const slotOpens = new Date(lastToDrop.time).getTime() + 24 * 3600000;
     if (slotOpens > Date.now()) constraints.push(slotOpens);
   }
 
@@ -579,7 +580,7 @@ function addCustomMed() {
     color: CUSTOM_COLORS[state.customMeds.length % CUSTOM_COLORS.length],
     icon: "💊",
     maxIn24h: state.newMedMax ? parseInt(state.newMedMax) : null,
-    minHoursApart: state.newMedInterval ? parseInt(state.newMedInterval) : null,
+    minHoursApart: parseFloat(state.newMedInterval) || null,
   };
   saveChange({ type: "addMed", med: med });
   state.newMedName = "";
@@ -698,7 +699,7 @@ function renderHomeView() {
             <input class="text-input" id="newMedMax" type="number" inputmode="numeric" placeholder="Max doses in 24h (optional)" value="${escHtml(state.newMedMax)}">
           </div>
           <div class="field-group">
-            <input class="text-input" id="newMedInterval" type="number" inputmode="numeric" placeholder="Min hours between doses (optional)" value="${escHtml(state.newMedInterval)}">
+            <input class="text-input" id="newMedInterval" type="number" step="any" inputmode="decimal" placeholder="Min hours between doses (optional)" value="${escHtml(state.newMedInterval)}">
           </div>
           <div class="modal-actions">
             <button class="cancel-btn" id="cancelAddMed">Cancel</button>
