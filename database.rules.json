@@ -19,10 +19,22 @@
 
       // "members" and "meta" have no write rule, so the app can never change them.
 
+      // Says "I am restoring a backup". For up to an hour that person may put back
+      // records exactly as they were, including ones the other parent made. Without
+      // it, everything is saved in the name of whoever is signed in. The app removes
+      // it when the restore ends.
+      "restoring": {
+        "$uid": {
+          ".write": "auth != null && root.child('v2/members').child(auth.uid).child('active').val() === true && auth.uid === $uid",
+          ".validate": "newData.val() === now"
+        }
+      },
+
       "profiles": {
         "$uid": {
-          // Your own name only. It can be corrected, never removed.
-          ".write": "auth != null && auth.uid === $uid && root.child('v2/members').child(auth.uid).child('active').val() === true && newData.hasChildren(['firstName', 'surname'])",
+          // Your own name only. It can be corrected, never removed. A restore can put
+          // back a name that is missing, but not change one.
+          ".write": "auth != null && root.child('v2/members').child(auth.uid).child('active').val() === true && (auth.uid === $uid || (!data.exists() && (root.child('v2/restoring').child(auth.uid).isNumber() && root.child('v2/restoring').child(auth.uid).val() > now - 3600000))) && newData.hasChildren(['firstName', 'surname'])",
           "firstName": { ".validate": "newData.isString() && newData.val().length <= 50 && newData.val().matches(/[^ ]/)" },
           "surname": { ".validate": "newData.isString() && newData.val().length <= 50 && newData.val().matches(/[^ ]/)" },
           "$other": { ".validate": false }
@@ -34,25 +46,27 @@
       // An older change arriving late is refused: the later edit wins.
       "doses": {
         "$id": {
-          ".write": "auth != null && root.child('v2/members').child(auth.uid).child('active').val() === true && newData.hasChildren(['medId', 'at', 'by', 'createdAt', 'updatedAt', 'updatedBy']) && newData.child('updatedBy').val() === auth.uid && (!data.exists() || newData.child('updatedAt').val() >= data.child('updatedAt').val())",
+          ".write": "auth != null && root.child('v2/members').child(auth.uid).child('active').val() === true && newData.hasChildren(['medId', 'at', 'by', 'createdAt', 'updatedAt', 'updatedBy']) && (newData.child('updatedBy').val() === auth.uid || (root.child('v2/restoring').child(auth.uid).isNumber() && root.child('v2/restoring').child(auth.uid).val() > now - 3600000)) && (!data.exists() || newData.child('updatedAt').val() >= data.child('updatedAt').val())",
           ".validate": "$id.length <= 60 && $id.matches(/^[A-Za-z0-9-]+$/)",
-          // Which medicine, who logged it and when it was logged never change.
+          // Which medicine, who logged it, when it was logged and where it came from never
+          // change. Doses from version 1 say "imported", because it kept no names.
           "medId": { ".validate": "newData.isString() && newData.val().length <= 60 && newData.val().matches(/^[A-Za-z0-9-]+$/) && (!data.exists() || newData.val() === data.val())" },
-          "by": { ".validate": "data.exists() ? newData.val() === data.val() : newData.val() === auth.uid" },
+          "by": { ".validate": "newData.isString() && newData.val().length <= 128 && (newData.val() !== 'imported' || newData.parent().child('source').val() === 'v1') && (data.exists() ? newData.val() === data.val() : (newData.val() === auth.uid || newData.val() === 'imported' || (root.child('v2/restoring').child(auth.uid).isNumber() && root.child('v2/restoring').child(auth.uid).val() > now - 3600000)))" },
           "createdAt": { ".validate": "newData.isNumber() && newData.val() > 0 && (!data.exists() || newData.val() === data.val())" },
           "at": { ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= now + 300000" },
           "amount": { ".validate": "newData.isString() && newData.val().length <= 100" },
           "note": { ".validate": "newData.isString() && newData.val().length <= 2000" },
           "updatedAt": { ".validate": "newData.isNumber() && newData.val() > 0" },
-          "updatedBy": { ".validate": "newData.isString()" },
+          "updatedBy": { ".validate": "newData.isString() && newData.val().length <= 128" },
           "deletedAt": { ".validate": "newData.isNumber() && newData.val() > 0" },
+          "source": { ".validate": "newData.val() === 'v1' && newData.parent().child('by').val() === 'imported'" },
           "$other": { ".validate": false }
         }
       },
 
       "medicines": {
         "$id": {
-          ".write": "auth != null && root.child('v2/members').child(auth.uid).child('active').val() === true && newData.hasChildren(['name', 'emoji', 'colour', 'updatedAt', 'updatedBy']) && newData.child('updatedBy').val() === auth.uid && (!data.exists() || newData.child('updatedAt').val() >= data.child('updatedAt').val())",
+          ".write": "auth != null && root.child('v2/members').child(auth.uid).child('active').val() === true && newData.hasChildren(['name', 'emoji', 'colour', 'updatedAt', 'updatedBy']) && (newData.child('updatedBy').val() === auth.uid || (root.child('v2/restoring').child(auth.uid).isNumber() && root.child('v2/restoring').child(auth.uid).val() > now - 3600000)) && (!data.exists() || newData.child('updatedAt').val() >= data.child('updatedAt').val())",
           ".validate": "$id.length <= 60 && $id.matches(/^[A-Za-z0-9-]+$/)",
           "name": { ".validate": "newData.isString() && newData.val().length <= 100 && newData.val().matches(/[^ ]/)" },
           "emoji": { ".validate": "newData.isString() && newData.val().length <= 40 && newData.val().matches(/^[^<>&\"']+$/)" },
@@ -67,7 +81,7 @@
           "pinned": { ".validate": "newData.isBoolean()" },
           "hidden": { ".validate": "newData.isBoolean()" },
           "updatedAt": { ".validate": "newData.isNumber() && newData.val() > 0" },
-          "updatedBy": { ".validate": "newData.isString()" },
+          "updatedBy": { ".validate": "newData.isString() && newData.val().length <= 128" },
           "$other": { ".validate": false }
         }
       }

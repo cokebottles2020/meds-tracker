@@ -4,6 +4,29 @@ What was decided and why, newest first. `docs/SPEC.md` says how the app works no
 
 When a decision changes behaviour, update the spec and this file in the same pull request as the code.
 
+## 29 December 2026: version 1 history, Back up and Restore (step 3)
+
+**Decided by the owner**
+
+| Decision | Why |
+|---|---|
+| Restore reads the file and shows its summary on the phone before anything is sent | A real backup can be opened on the test page, checked and cancelled without leaving the phone |
+| Password resets use Firebase's own page, not ours | Replaces the step 2 decision. The page built in step 2 is still in `test/index.html` but nothing links to it |
+| The two live app faults (next dose shown too early, and 4.5 hours saved as 4) were fixed in pull request #6 | The step 2 notes below said they would wait for go-live |
+
+**Made while building, for the owner to check**
+
+| Decision | Why |
+|---|---|
+| Back up, Restore and bringing version 1 across sit behind the initials button | They need a home before Settings arrives in step 5 |
+| Restoring first marks itself in the database, and only then may records show the other parent's name | Otherwise the rules would refuse the other parent's doses, or have to let anyone write in anyone's name at any time |
+| Backups include both names, and a restore puts back a missing one | Without them, initials on old doses would be blank |
+| Closing the share sheet without saving the safety backup stops the restore | The spec says a backup comes first |
+| A version 1 dose keeps its "Backdated" label, using the time held in its ID | Version 1 kept no separate time for when a dose was logged |
+| Entries that cannot be read are listed and left in version 1 | Nothing is guessed, and one bad entry does not hold up the rest |
+| Hidden medicines are left off the home screen from now on | Medicines that no longer exist come across as hidden |
+| A leftover version 1 delete is dropped if neither version has that dose | It would otherwise say "1 waiting to save" for ever |
+
 ## 28 December 2026: version 2 storage, logins and offline copy (step 2)
 
 **Login** (asked for by the owner)
@@ -11,8 +34,8 @@ When a decision changes behaviour, update the spec and this file in the same pul
 | Decision | Why |
 |---|---|
 | A real form with `username`, `current-password` and `new-password`, pasting allowed, and a show password button | This is what iPhone's Passwords app looks for |
-| The password reset page is part of our own site, not Firebase's default page | The new password is saved under the website it is used on |
-| The reset page asks for the new password once, with a show button | iPhone fills or suggests it, so typing it twice only adds mistakes |
+| Replaced on 29 December: ~~the password reset page is part of our own site, not Firebase's default page~~ | The new password is saved under the website it is used on |
+| Replaced on 29 December: ~~the reset page asks for the new password once, with a show button~~ | iPhone fills or suggests it, so typing it twice only adds mistakes |
 | Wrong details and unknown emails get the same message | Nobody can find out who has an account |
 | Use a different email for the test account | Test and live share one web address, so Passwords would treat them as the same login |
 
@@ -28,12 +51,17 @@ When a decision changes behaviour, update the spec and this file in the same pul
 | Names, sign out and version number sit behind an initials button | They need a home before Settings arrives in step 5. The rest of the look is unchanged |
 | A delete still waiting from version 1 is held until step 3 | The dose it refers to is not in version 2 until the history is brought across |
 
-**Fixed on the test page, still in the live app until go-live**
+**Fixed on the test page, and in the live app by pull request #6**
 
 | Fault | Now |
 |---|---|
 | After going over the 24-hour maximum with "Log anyway", the next dose showed as allowed too early | Waits until the count is really below the maximum, as the spec says |
 | A gap of 4.5 hours for an added medicine was saved as 4 | Half hours are kept |
+
+**Fixed on the test page, still in the live app until go-live**
+
+| Fault | Now |
+|---|---|
 | Deleting the only dose left it showing on the other phone | It goes from both |
 | The screen redrew every 15 seconds and when data arrived, which could close the keyboard and lose part of a note | Boxes being typed in are left alone. Counts and warnings still update |
 
@@ -57,7 +85,7 @@ When a decision changes behaviour, update the spec and this file in the same pul
 | Shared ingredients | Not included. Limits are counted per medicine, so another product containing paracetamol does **not** count towards Calpol's limit |
 | Who logged a dose | First name and surname collected once, shown as initials when a dose is opened |
 
-## 28 December 2026: two fixes to the live app, ahead of go-live
+## 28 December 2026: two fixes to the live app, ahead of go-live (pull request #6)
 
 | Decision | Why |
 |---|---|

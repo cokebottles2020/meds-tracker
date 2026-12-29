@@ -20,7 +20,7 @@ test.beforeEach(async ({ database }) => {
 
 const newDose = (extra = {}) => ({ medId: "calpol", at: now(), note: "5ml", by: member.uid, createdAt: now(), updatedAt: now(), updatedBy: member.uid, ...extra });
 const newMed = (extra = {}) => ({ name: "Made up", emoji: "💊", colour: "#8B5CF6", updatedAt: now(), updatedBy: member.uid, ...extra });
-const places = ["", "medtracker", "medtracker/logs", "v2", "v2/meta/schema", "v2/members", "v2/profiles", "v2/medicines", "v2/doses", "v2/doses/one", "somewhere-else"];
+const places = ["", "medtracker", "medtracker/logs", "v2", "v2/meta/schema", "v2/members", "v2/profiles", "v2/medicines", "v2/doses", "v2/doses/one", "v2/restoring", "somewhere-else"];
 
 test("reading: members only", async ({ database }) => {
   await database.put("medtracker", { logs: [{ id: "old-1", medId: "calpol", time: "2026-01-01T10:00:00Z" }] });
@@ -50,8 +50,59 @@ test("writing: only members, and only as themselves", async ({ database }) => {
     ["a dose logged in the other person's name", member, "PUT", "v2/doses/three", newDose({ by: other.uid }), false],
     ["a change made in the other person's name", member, "PUT", "v2/doses/three", newDose({ updatedBy: other.uid }), false],
     ["a medicine changed in the other person's name", member, "PUT", "v2/medicines/custom-3", newMed({ updatedBy: other.uid }), false],
-    ["a dose claiming to be imported, until step 3", member, "PUT", "v2/doses/three", newDose({ by: "imported", source: "v1" }), false],
   ]);
+});
+
+test("version 1 doses: marked as imported, added once, and changed only like any other", async ({ database }) => {
+  const old = extra => newDose({ by: "imported", source: "v1", at: 1775204100000, createdAt: 1775204100000, updatedAt: 1775204100000, ...extra });
+  const put = (name, who, id, record, allowed) => [name, who, "PUT", "v2/doses/" + id, record, allowed];
+  await check(database, [
+    put("a member adds one", member, "one", old(), true),
+    put("someone not on the list adds one", stranger, "two", old({ updatedBy: stranger.uid }), false),
+    put("not signed in", null, "two", old(), false),
+    put("in the other person's name", member, "two", old({ updatedBy: other.uid }), false),
+    put("imported, without saying from where", member, "two", without(old(), "source"), false),
+    put("from version 1, but logged by someone", member, "two", old({ by: member.uid }), false),
+    put("from somewhere else", member, "two", old({ source: "v3" }), false),
+    put("the other parent edits it", other, "one", old({ note: "edited", updatedAt: now(), updatedBy: other.uid }), true),
+    put("adding it again over the edit", member, "one", old(), false),
+    put("dropping where it came from", member, "one", without(old({ updatedAt: now() }), "source"), false),
+    put("deleting, which only hides it", member, "one", old({ updatedAt: now() + 1, deletedAt: now() }), true),
+  ]);
+  await database.put("v2/doses/normal", newDose());
+  await check(database, [put("an ordinary dose becoming an imported one", member, "normal", newDose({ source: "v1", updatedAt: now() + 1 }), false)]);
+});
+
+test("restoring: records go back exactly as they were, only while restoring", async ({ database }) => {
+  const mine = `v2/restoring/${member.uid}`;
+  const theirs = newDose({ by: other.uid, updatedBy: other.uid });
+  const gone = newDose({ by: "someone-who-left", updatedBy: "someone-who-left" });
+  const missing = await database.addPerson("Missing", "Name", { named: false });
+  const name = { firstName: "Missing", surname: "Name" };
+  const put = (what, who, where, record, allowed) => [what, who, "PUT", where, record, allowed];
+  await check(database, [
+    put("the other parent's dose, before starting", member, "v2/doses/a", theirs, false),
+    put("a missing name, before starting", member, `v2/profiles/${missing.uid}`, name, false),
+    put("starting at a made-up time", member, mine, now() + 864e5, false),
+    put("starting for the other parent", member, `v2/restoring/${other.uid}`, { ".sv": "timestamp" }, false),
+    put("starting without being on the list", stranger, `v2/restoring/${stranger.uid}`, { ".sv": "timestamp" }, false),
+    put("starting", member, mine, { ".sv": "timestamp" }, true),
+    put("the other parent's dose", member, "v2/doses/a", theirs, true),
+    put("a dose by someone who has left", member, "v2/doses/b", gone, true),
+    put("a medicine they changed", member, "v2/medicines/custom-1", newMed({ updatedBy: other.uid }), true),
+    put("a missing name", member, `v2/profiles/${missing.uid}`, name, true),
+    put("changing a name that is there", member, `v2/profiles/${other.uid}`, { firstName: "A", surname: "B" }, false),
+    put("an older version of a dose", member, "v2/doses/a", { ...theirs, updatedAt: theirs.updatedAt - 1 }, false),
+    put("changing who logged it", member, "v2/doses/a", { ...theirs, by: member.uid }, false),
+    put("a dose that isn't valid", member, "v2/doses/c", { ...theirs, at: 0 }, false),
+    ["erasing a dose", member, "DELETE", "v2/doses/a", undefined, false],
+    ["replacing the whole list", member, "PUT", "v2/doses", { c: theirs }, false],
+    put("the other parent, who is not restoring", other, "v2/doses/c", newDose(), false),
+    ["finishing", member, "DELETE", mine, undefined, true],
+    put("the other parent's dose, after finishing", member, "v2/doses/c", theirs, false),
+  ]);
+  await database.put(mine, now() - 61 * MINUTE); // never finished: it runs out after an hour
+  await check(database, [put("the other parent's dose, an hour later", member, "v2/doses/c", theirs, false)]);
 });
 
 test("nothing can be wiped, by anyone", async ({ database }) => {
