@@ -12,6 +12,8 @@ const cases = [
   ["at the maximum and inside the gap, the later time wins", NOON, "calpol", [ago(23), ago(17), ago(11), ago(1)], "4/4", "Next dose in 3h 0m (15:00)"],
   ["a dose exactly 24 hours ago no longer counts", NOON, "calpol", [ago(24), ago(17), ago(11), ago(5)], "3/4", null],
   ["over the maximum, waits until enough doses have dropped out", NOON, "calpol", [ago(23), ago(20), ago(17), ago(11), ago(5)], "5/4", "Next dose in 4h 0m (16:00)"],
+  ["well over the maximum", NOON, "calpol", [ago(23), ago(20), ago(17), ago(11), ago(8), ago(5)], "6/4", "Next dose in 7h 0m (19:00)"],
+  ["Nurofen over its maximum", NOON, "nurofen", [ago(22), ago(15), ago(9), ago(3)], "4/3", "Next dose in 9h 0m (21:00)"],
   ["a dose one minute inside 24 hours still counts", NOON, "calpol", [ago(24) + 60000, ago(17), ago(11), ago(5)], "4/4", "Next dose in 1m (12:01)"],
   ["Nurofen uses its own gap", NOON, "nurofen", [ago(2)], "1/3", "Next dose in 4h 0m (16:00)"],
   ["Nurofen uses its own maximum", NOON, "nurofen", [ago(22), ago(14), ago(7)], "3/3", "Next dose in 2h 0m (14:00)"],

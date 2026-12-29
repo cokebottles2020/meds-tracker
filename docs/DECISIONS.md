@@ -4,6 +4,24 @@ What was decided and why, newest first. `docs/SPEC.md` says how the app works no
 
 When a decision changes behaviour, update the spec and this file in the same pull request as the code.
 
+## 29 December 2026: go-live for release 1 (step 4)
+
+**Decided by the owner**
+
+| Decision | Why |
+|---|---|
+| The live page is the tested version 2 page, with only its settings, names and TEST wording changed | What goes live is what was tested |
+| It keeps the phone storage name `medtracker` | Doses still waiting on a phone from version 1 are carried over |
+| The live `sw.js` answers for the live page only | The phone also offers it `/test/` and `/docs/`, and showing one page as another could put a dose in the wrong database |
+
+**Made while building, for the owner to check**
+
+| Decision | Why |
+|---|---|
+| Both phones update together, and history is brought across straight afterwards | The two versions don't see each other's doses, and a phone without the history shows countdowns that are too short |
+| Version 1's page is kept in `tests/version-1.txt`, with its settings blanked | The update and going-back tests need the real old page. As a text file, the website never runs it |
+| The same tests run on both pages, and `tests/live-next-dose.spec.js` is removed | The full next-dose tests now cover the live page |
+
 ## 29 December 2026: version 1 history, Back up and Restore (step 3)
 
 **Decided by the owner**

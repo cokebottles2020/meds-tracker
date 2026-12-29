@@ -1,5 +1,5 @@
 // No dose may be lost or doubled, whatever the signal does.
-const { test, expect, dose } = require("./helpers");
+const { test, expect, dose, PAGES } = require("./helpers");
 
 test("both phones logging at the same moment keeps every dose", async ({ database, newPhone }) => {
   await database.fill([dose("calpol", Date.now() - 864e5, "earlier")]);
@@ -149,7 +149,7 @@ test("nothing is written if the data belongs to a newer version of the app", asy
   expect(await phone.waiting()).toBe(1);
 });
 
-test("changes version 1 had not finished sending are carried over once", async ({ database, newPhone }) => {
+test("changes version 1 had not finished sending are carried over once", async ({ database, newPhone, address }) => {
   const queuedAt = Date.now() - 60000;
   const old = [
     { queuedAt, type: "addLog", log: { id: "1798000000000abcd", medId: "custom-1", time: new Date(queuedAt).toISOString(), note: "from version 1", backdated: false } },
@@ -157,7 +157,7 @@ test("changes version 1 had not finished sending are carried over once", async (
     { queuedAt, type: "deleteLog", id: "still-in-version-1" },
   ];
   const phone = await newPhone();
-  await phone.context.addInitScript(value => { if (!sessionStorage.seeded) { sessionStorage.seeded = 1; localStorage.setItem("medtracker-test-outbox", value); } }, JSON.stringify(old));
+  await phone.context.addInitScript(([key, value]) => { if (!sessionStorage.seeded) { sessionStorage.seeded = 1; localStorage.setItem(key, value); } }, [PAGES[address].storage + "-outbox", JSON.stringify(old)]);
   await phone.loseSignal();
   await phone.open();
   phone.getSignal();
@@ -165,9 +165,9 @@ test("changes version 1 had not finished sending are carried over once", async (
   await expect(phone.row("from version 1")).toHaveCount(1);
   await expect(phone.tile("custom-1")).toContainText("1/2 in 24h");
   await expect.poll(() => database.allDoses()).toEqual([{ id: "1798000000000abcd", medId: "custom-1", at: queuedAt, note: "from version 1", by: phone.person.uid, createdAt: queuedAt, updatedAt: queuedAt, updatedBy: phone.person.uid }]);
-  await expect.poll(() => phone.waiting()).toBe(1); // the delete waits for step 3
+  await expect.poll(() => phone.waiting()).toBe(1); // the delete waits until version 1's history is brought across
   expect(await database.get("v2/medicines/custom-1")).toMatchObject({ name: "Old one", colour: "#14B8A6", emoji: "💊", max24h: 2 });
-  expect(await phone.page.evaluate(() => localStorage.getItem("medtracker-test-outbox"))).toBeNull();
+  expect(await phone.kept("-outbox")).toBeNull();
 });
 
 test("typing a note is never interrupted, while warnings still keep up", async ({ database, newPhone }) => {
