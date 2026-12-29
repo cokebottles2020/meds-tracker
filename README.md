@@ -13,6 +13,8 @@ A small web app two parents use to log a child's medicine and see when the next 
 
 The test address has a dark TEST label across the top. It keeps its own data on the phone, so the two never mix, even on the same iPhone. It has its own logins, separate from the live app. Only accounts on its members list, kept in the Firebase console, can see or change anything.
 
+The test page's **Restore** reads a file and shows a summary on the phone. Nothing from the file is sent unless you press Restore, so a real backup can be checked there and cancelled. Never restore one there.
+
 Merging a pull request into `main` publishes both addresses, usually within a few minutes.
 
 ## What's here

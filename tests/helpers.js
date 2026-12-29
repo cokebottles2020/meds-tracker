@@ -131,7 +131,10 @@ class Phone {
     if (this.signal === "off") return ws.close();
     const server = ws.connectToServer();
     this.sockets.add(ws);
-    ws.onMessage(message => { if (this.signal !== "off") server.send(message); });
+    ws.onMessage(message => {
+      if (this.onSend) this.onSend(message); // history.spec.js watches what leaves the phone
+      if (this.signal !== "off") server.send(message);
+    });
     server.onMessage(message => { if (this.signal === "on") ws.send(message); });
   }
 

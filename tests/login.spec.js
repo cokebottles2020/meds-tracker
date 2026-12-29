@@ -213,7 +213,7 @@ test("signing out just after logging saves the dose first", async ({ database, n
   expect(await database.notes()).toEqual(["just now"]);
 });
 
-test("resetting a password on our own page", async ({ database, newPhone }) => {
+test("resetting a password on our own page (built, but not in use)", async ({ database, newPhone }) => {
   await database.fill([dose("calpol", Date.now(), "private")]);
   const phone = await newPhone();
   await phone.loseSignal();

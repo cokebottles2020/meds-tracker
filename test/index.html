@@ -342,7 +342,8 @@ const FIREBASE_CONFIG = {
   appId:             "1:201085984969:web:a505e2bb79af23d50b6d18"
 };
 const STORAGE_NAME = "medtracker-test";
-const APP_VERSION = "2.0 test 1";
+const BACKUP_NAME = "meds-tracker-TEST-backup-";
+const APP_VERSION = "2.0 test 2";
 const SCHEMA = 2; // the newest stored format this version understands
 // ===========================================================================
 
@@ -372,7 +373,7 @@ const CUSTOM_COLORS = ["#8B5CF6","#EC4899","#14B8A6","#F59E0B","#6366F1","#EF444
 // ---- App state ----
 let state = {
   screen: "loading",     // loading | signIn | forgot | reset | noAccess | app
-  view: "home",          // inside the app: home | log | account
+  view: "home",          // inside the app: home | log | account | job
   logs: [],              // doses to show, with waiting changes included
   meds: DEFAULT_MEDS,
   profile: null,
@@ -401,6 +402,7 @@ const OLD_OUTBOX_KEY = STORAGE_NAME + "-outbox"; // version 1
 const OUTBOX_KEY = STORAGE_NAME + "-v2-outbox";
 const COPY_KEY = STORAGE_NAME + "-v2-copy";
 const SYNCED_KEY = STORAGE_NAME + "-v2-synced";
+const BACKED_UP_KEY = STORAGE_NAME + "-v2-last-backup";
 
 function stored(key) {
   try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; }
@@ -458,14 +460,20 @@ function changed(current, change) {
   return Object.assign({}, current, change.edit);
 }
 
-// Works out what to show: the database's data with this phone's waiting changes on top.
-function refreshData() {
+// The database's data with this phone's waiting changes on top.
+function currentData() {
   const data = { doses: Object.assign({}, server.doses), medicines: Object.assign({}, server.medicines), profiles: Object.assign({}, server.profiles) };
   for (const change of myChanges()) {
     const [list, id] = change.path.split("/");
     const next = changed(data[list][id], change);
     if (next) data[list][id] = next;
   }
+  return data;
+}
+
+// Works out what to show.
+function refreshData() {
+  const data = currentData();
   state.logs = Object.entries(data.doses).filter(([, d]) => !d.deletedAt).map(([id, d]) => ({
     id, medId: d.medId, at: d.at, updatedAt: d.updatedAt,
     text: [d.amount, d.note].filter(Boolean).join(" · "),
@@ -488,6 +496,8 @@ function saveChange(path, change) {
 }
 
 const newId = () => Date.now().toString() + Math.random().toString(36).slice(2, 6);
+
+const isDenied = e => /permission.denied/i.test(e.code + " " + e.message);
 
 let sending = false;
 let refused = false; // the database said no to a waiting change
@@ -514,7 +524,7 @@ async function sendOutbox() {
         server[list] = Object.assign({}, server[list], { [id]: now });
       }
     } catch (e) {
-      if (/permission.denied/i.test(e.code + " " + e.message)) anyRefused = true;
+      if (isDenied(e)) anyRefused = true;
       console.error("Save failed, will retry:", e);
     }
     if (done) changeOutbox(list => list.filter(c => c.key !== change.key));
@@ -540,7 +550,7 @@ function carryOverOldOutbox() {
       if (note) dose.note = note;
       return Object.assign(base, { path: "doses/" + id, create: dose });
     }
-    // The dose itself is still in version 1's history, so this waits until step 3 brings it across.
+    // The dose itself is still in version 1's history, so this waits until that is brought across.
     if (change.type === "deleteLog") return Object.assign(base, { path: "doses/" + change.id, edit: Object.assign({ deletedAt: when }, stamp) });
     if (change.type === "addMed") {
       const { id, name, color, icon, maxIn24h, minHoursApart } = change.med;
@@ -566,6 +576,7 @@ let attached = 0;        // counts up, so replies to an earlier attempt are igno
 let listening = false;
 let loaded = {};
 let triedFreshLogin = false;
+let catchUp = null;
 
 const allLoaded = () => ["meta", "doses", "medicines", "profiles"].every(part => part in loaded);
 const newerData = () => loaded.meta > SCHEMA;
@@ -602,6 +613,16 @@ function got(part, value) {
   const first = !allLoaded();
   loaded[part] = part === "meta" ? value : true;
   if (part !== "meta") server[part] = value;
+  // Bringing history across changes one dose at a time. Redrawing for each would be slow.
+  if (!first && job && job.stage === "working") {
+    catchUp = catchUp || setTimeout(() => {
+      catchUp = null;
+      if (allLoaded()) saveCopy();
+      refreshData();
+      render();
+    }, 1000);
+    return;
+  }
   if (allLoaded()) {
     saveCopy();
     if (first) {
@@ -627,6 +648,7 @@ function onDenied() {
 function noAccess() {
   detach();
   clearCopy();
+  endJob();
   refreshData();
   state.screen = "noAccess";
   render();
@@ -638,6 +660,7 @@ function onSignedIn(who) {
   if (uid !== who.uid) {
     detach();
     clearCopy();
+    endJob();
     uid = who.uid;
     triedFreshLogin = false;
     state.view = "home";
@@ -654,6 +677,7 @@ function onSignedOut() {
   user = null;
   uid = null;
   clearCopy();
+  endJob();
   refreshData();
   if (state.screen !== "forgot") state.screen = "signIn";
   render();
@@ -823,16 +847,446 @@ function saveNames(firstName, surname) {
   saveChange("profiles/" + uid, { replace: { firstName, surname } });
 }
 
+// ---- Back up ----
+const fullTime = ms => new Date(ms).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const count = (n, one, many = one + "s") => `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;
+const isOnline = () => connected && navigator.onLine !== false && allLoaded();
+
+function lastBackup() {
+  const when = stored(BACKED_UP_KEY);
+  return when ? "Last backup made on this phone: " + fullTime(when) : "No backup has been made on this phone yet.";
+}
+
+// Everything, including hidden medicines, deleted doses and changes still waiting to save.
+// Returns false if the person closed the share sheet without saving.
+async function saveBackup() {
+  const now = new Date();
+  const text = JSON.stringify(Object.assign({ app: "meds-tracker", schema: SCHEMA, savedAt: now.getTime() }, currentData()), null, 1);
+  const file = new File([text], BACKUP_NAME + toLocalDatetime(now).replace("T", "-").replace(":", "") + ".json", { type: "application/json" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); }
+    catch (e) { if (e.name === "AbortError") return false; throw e; }
+  } else {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(file);
+    link.download = file.name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  }
+  try { localStorage.setItem(BACKED_UP_KEY, JSON.stringify(now.getTime())); } catch (e) { console.error(e); }
+  return true;
+}
+
+async function backUpNow() {
+  const button = el("backUpBtn");
+  const say = text => { if (el("backupNote")) el("backupNote").textContent = text; };
+  const doses = Object.values(currentData().doses);
+  const deleted = doses.filter(d => d.deletedAt).length;
+  const old = isOnline() ? "" : ` This phone is offline, so it only has what had reached it by ${lastSynced ? fullTime(lastSynced) : "then"}.`;
+  button.disabled = true;
+  try {
+    const saved = await saveBackup();
+    say(saved ? `Backed up ${count(doses.length, "dose")}${deleted ? `, including ${deleted} deleted` : ""}.${old}` : "Backup cancelled. No file was saved.");
+  } catch (e) {
+    console.error(e);
+    say("The backup could not be saved. Try again.");
+  }
+  button.disabled = false;
+}
+
+// ---- Restore, and bringing version 1 across ----
+//
+// Both work the same way: find the records, show a summary, and only then add what
+// is missing, one record at a time.
+//
+// What a chosen file holds is kept in `job`, in memory, and nowhere else. Nothing from
+// it is stored or sent until Restore is pressed. tests/history.spec.js checks that by
+// watching everything the page sends and stores.
+let job = null; // { id, kind: move | restore, stage: reading | summary | working | done | failed, ... }
+
+function startJob(kind) {
+  job = { id: newId(), kind, stage: "reading" };
+  state.view = "job";
+  render();
+  return job;
+}
+
+function endJob() {
+  if (!job) return;
+  job = null;
+  state.view = "home";
+}
+
+function failJob(mine, message) {
+  if (job !== mine) return; // cancelled, or signed out
+  Object.assign(mine, { stage: "failed", message });
+  render();
+}
+
+const own = (object, key) => object && Object.prototype.hasOwnProperty.call(object, key) ? object[key] : undefined;
+const isId = id => typeof id === "string" && /^[A-Za-z0-9-]{1,60}$/.test(id);
+const isText = (text, max) => typeof text === "string" && text.length <= max;
+const isTime = ms => typeof ms === "number" && isFinite(ms) && ms > 0;
+const isMax = n => typeof n === "number" && n >= 1 && n <= 100 && n % 1 === 0;
+const isGap = n => typeof n === "number" && n > 0 && n <= 720;
+const tooFarAhead = at => at > Date.now() + 300000;
+const isObject = value => !!value && typeof value === "object";
+const toList = value => Object.values(isObject(value) ? value : {}).filter(Boolean);
+
+const noRecords = () => ({ doses: new Map(), medicines: new Map(), profiles: new Map(), problems: [], repeats: 0 });
+
+// Version 1's records in version 2's form. Anything that does not fit is reported, never guessed.
+function fromVersion1(v1) {
+  const found = noRecords();
+  let order = nextOrder();
+  const addMedicine = (id, med) => found.medicines.set(id, { createOnly: true, record: Object.assign({ order: order++, updatedAt: Date.now(), updatedBy: uid }, med) });
+
+  for (const med of toList(v1.customMeds)) {
+    const name = isText(med.name, 100) && med.name.trim() ? med.name : null;
+    if (!isId(med.id) || !name) { found.problems.push(`Medicine “${med.name || med.id || "no name"}”: its name or ID can't be read`); continue; }
+    if (found.medicines.has(med.id)) continue;
+    const record = { name, emoji: isText(med.icon, 40) && /^[^<>&"']+$/.test(med.icon) ? med.icon : "💊", colour: /^#[0-9A-Fa-f]{6}$/.test(med.color) ? med.color : "#888888" };
+    if (isMax(med.maxIn24h)) record.max24h = med.maxIn24h;
+    if (isGap(med.minHoursApart)) record.gapHours = med.minHoursApart;
+    if ((med.maxIn24h && !record.max24h) || (med.minHoursApart && !record.gapHours)) found.problems.push(`Medicine “${name}”: its limit (${med.maxIn24h || "no"} maximum, ${med.minHoursApart || "no"} hour gap) can't be kept, so check it`);
+    addMedicine(med.id, record);
+  }
+
+  for (const log of toList(v1.logs)) {
+    const at = typeof log.time === "string" || typeof log.time === "number" ? new Date(log.time).getTime() : NaN;
+    const note = log.note == null ? "" : log.note;
+    const why = !isId(log.id) ? "its ID can't be read"
+      : !isId(log.medId) ? "its medicine can't be read"
+      : !isTime(at) ? "its time can't be read"
+      : tooFarAhead(at) ? "its time is in the future"
+      : !isText(note, 2000) ? "its note is too long or can't be read" : "";
+    if (why) { found.problems.push(`${describe(log.medId, at, found)}: ${why}`); continue; }
+    // Version 1 kept no separate "logged at" time, but each ID starts with it. It is used
+    // only for doses version 1 marked as backdated, so that they still say so.
+    const loggedAt = log.backdated && /^\d{13}/.test(log.id) ? Number(log.id.slice(0, 13)) : at;
+    const record = { medId: log.medId, at, by: "imported", source: "v1", createdAt: loggedAt || at, updatedAt: loggedAt || at, updatedBy: uid };
+    if (note) record.note = note;
+    const already = found.doses.get(log.id);
+    if (!already) found.doses.set(log.id, { createOnly: true, record });
+    else if (sameDose(already.record, record)) found.repeats++;
+    else found.problems.push(`${describe(log.medId, at, found)}: a different dose has the same ID`);
+  }
+
+  // A medicine that no longer exists is kept as a hidden one, named by its ID as version 1 did.
+  for (const { record: { medId } } of found.doses.values()) {
+    if (!found.medicines.has(medId) && !DEFAULT_MEDS.some(m => m.id === medId)) addMedicine(medId, { name: medId, emoji: "💊", colour: "#888888", hidden: true });
+  }
+  return found;
+}
+
+const DOSE_FIELDS = {
+  medId: isId, at: isTime, by: v => isText(v, 128) && !!v, createdAt: isTime, updatedAt: isTime, updatedBy: v => isText(v, 128) && !!v,
+  amount: v => isText(v, 100), note: v => isText(v, 2000), deletedAt: isTime, source: v => v === "v1",
+};
+const MEDICINE_FIELDS = {
+  name: v => isText(v, 100) && !!v.trim(), emoji: v => isText(v, 40) && /^[^<>&"']+$/.test(v), colour: v => typeof v === "string" && /^#[0-9A-Fa-f]{6}$/.test(v),
+  updatedAt: isTime, updatedBy: v => isText(v, 128) && !!v,
+  description: v => isText(v, 200), amounts: v => isObject(v) && Object.entries(v).every(([n, a]) => /^\d{1,2}$/.test(n) && isText(a, 100)), max24h: isMax, gapHours: isGap,
+  order: v => typeof v === "number", pinned: v => typeof v === "boolean", hidden: v => typeof v === "boolean",
+};
+const NAME_FIELDS = { firstName: v => isText(v, 50) && !!v.trim(), surname: v => isText(v, 50) && !!v.trim() };
+
+// The first `required` fields must be there. The rest may be left out. Nothing else is allowed.
+const fits = (record, fields, required) => isObject(record)
+  && Object.keys(fields).slice(0, required).every(key => own(record, key) !== undefined)
+  && Object.entries(record).every(([key, value]) => own(fields, key) && fields[key](value));
+
+function fromVersion2(v2) {
+  const found = noRecords();
+  const entries = list => Object.entries(isObject(v2[list]) ? v2[list] : {});
+  for (const [id, record] of entries("medicines")) {
+    if (isId(id) && fits(record, MEDICINE_FIELDS, 5)) found.medicines.set(id, { record });
+    else found.problems.push(`Medicine “${(record && record.name) || id}”: it can't be read`);
+  }
+  for (const [id, record] of entries("doses")) {
+    const good = isId(id) && fits(record, DOSE_FIELDS, 6) && (record.by === "imported") === (record.source === "v1");
+    if (good && !tooFarAhead(record.at)) found.doses.set(id, { record });
+    else found.problems.push(`${describe(record && record.medId, record && record.at, found)}: ${good ? "its time is in the future" : "it can't be read"}`);
+  }
+  // A missing name is put back, so initials still work. One already here is never changed.
+  for (const [id, record] of entries("profiles")) if (isId(id) && fits(record, NAME_FIELDS, 2)) found.profiles.set(id, { createOnly: true, record });
+  return found;
+}
+
+// Accepts this app's own backups, and either version exported from the Firebase console.
+function readBackup(text) {
+  let file = null;
+  try { file = JSON.parse(text); } catch (e) { /* explained below, without showing what was in it */ }
+  const isV2 = data => isObject(data) && (data.app === "meds-tracker" || isObject(data.doses) || isObject(data.medicines));
+  const isV1 = data => isObject(data) && (isObject(data.logs) || isObject(data.customMeds));
+  const root = isObject(file) ? file : {};
+  const v2 = [root, root.v2].find(isV2);
+  const v1 = [root, root.medtracker].find(isV1);
+  if (!v1 && !v2) throw new Error("This isn't a Meds Tracker backup, or the file is damaged.");
+  if (v2 && (v2.schema || (v2.meta && v2.meta.schema)) > SCHEMA) throw new Error("This backup was made by a newer version of the app. Close the app completely, open it again, and try once more.");
+  const found = v1 ? fromVersion1(v1) : noRecords();
+  if (v2) {
+    const later = fromVersion2(v2);
+    for (const list of ["doses", "medicines", "profiles"]) for (const [id, item] of later[list]) found[list].set(id, item);
+    found.problems.push(...later.problems);
+  }
+  found.from = v1 && v2 ? "Both versions, from the Firebase console" : v1 ? "Version 1" : v2.app && isTime(v2.savedAt) ? "Backup made " + fullTime(v2.savedAt) : "Version 2, from the Firebase console";
+  return found;
+}
+
+const sameDose = (a, b) => ["medId", "at", "amount", "note", "deletedAt"].every(key => (a[key] || "") === (b[key] || ""));
+
+function medName(id, found) {
+  const item = found && found.medicines.get(id);
+  const standIn = item && item.createOnly && item.record.hidden; // only an ID, so a name already in the app is better
+  const med = (item && !standIn && item.record) || allMeds().find(m => m.id === id);
+  return med ? med.name : typeof id === "string" && id ? id : "No medicine";
+}
+const describe = (medId, at, found) => `${medName(medId, found)}, ${isTime(at) ? fullTime(at) : "no time"}`;
+
+// What adding one record does. It is only ever added, or replaced by a later version of itself.
+function added(current, { list, createOnly, record }) {
+  if (!current) return record;
+  if (createOnly || !(record.updatedAt > current.updatedAt)) return undefined;
+  if (list === "doses" && ["medId", "by", "createdAt", "source"].some(key => current[key] !== record[key])) return undefined;
+  return record;
+}
+
+// Compares what was found with what is here now.
+function summarise(mine, found) {
+  const data = currentData();
+  mine.found = found;
+  mine.toAdd = [];
+  mine.fresh = 0;   // doses that are not here yet
+  mine.newer = 0;   // doses changed more recently in the file
+  for (const list of ["medicines", "profiles", "doses"]) {
+    for (const [id, item] of found[list]) {
+      const current = own(data[list], id);
+      Object.assign(item, { list, id });
+      if (!added(current, item)) continue;
+      mine.toAdd.push(item);
+      if (list === "doses") current ? mine.newer++ : mine.fresh++;
+    }
+  }
+}
+
+async function chooseFile(file) {
+  const mine = startJob("restore");
+  try {
+    const found = readBackup(await file.text());
+    if (job !== mine) return;
+    summarise(mine, found);
+    mine.stage = "summary";
+    render();
+  } catch (e) {
+    failJob(mine, /Meds Tracker backup|newer version/.test(e.message) ? e.message : "The file couldn't be opened. Try choosing it again.");
+  }
+}
+
+async function findVersion1() {
+  const mine = startJob("move");
+  if (!isOnline()) return failJob(mine, "This needs a signal. Try again when it says Synced.");
+  try {
+    const v1 = (await db.ref("medtracker").once("value")).val();
+    if (job !== mine) return;
+    const found = fromVersion1(isObject(v1) ? v1 : {});
+    if (!found.doses.size && !found.medicines.size && !found.problems.length) return failJob(mine, "No version 1 history was found.");
+    summarise(mine, found);
+    if (!mine.toAdd.length) return finishJob(mine); // nothing to add, so go straight to checking
+    mine.stage = "summary";
+    render();
+  } catch (e) {
+    console.error(e);
+    failJob(mine, "Version 1's history couldn't be read. Try again.");
+  }
+}
+
+async function confirmJob() {
+  const mine = job;
+  const button = el("jobConfirm");
+  const say = text => { if (job === mine && el("formError")) { el("formError").textContent = text; button.disabled = false; } };
+  button.disabled = true;
+  el("formError").textContent = "";
+  if (newerData()) return say("This app is out of date. Close it completely and open it again.");
+  if (!isOnline()) return say("This needs a signal. Nothing has been sent.");
+  if (mine.kind === "restore") {
+    const { doses, medicines } = currentData();
+    try {
+      if ((Object.keys(doses).length || Object.keys(medicines).length) && !(await saveBackup())) return say("Nothing has been restored. The backup of what's here now has to be saved first.");
+    } catch (e) {
+      console.error(e);
+      return say("Nothing has been restored, because the backup of what's here now couldn't be saved.");
+    }
+    if (job !== mine) return;
+  }
+  runJob(mine);
+}
+
+// Adds the records, several at a time but each as its own save, so stopping part-way
+// loses nothing and running it again carries on.
+async function runJob(mine) {
+  const me = uid;
+  const goOn = () => job === mine && user && user.uid === me && !newerData();
+  const restoring = mine.kind === "restore" ? db.ref("v2/restoring/" + me) : null; // see database.rules.json
+  Object.assign(mine, { stage: "working", done: 0, added: 0, updated: 0, refused: 0 });
+  render();
+  try {
+    if (restoring) await restoring.set(firebase.database.ServerValue.TIMESTAMP);
+    const queue = mine.toAdd.slice();
+    const worker = async () => {
+      while (queue.length && goOn()) {
+        const item = queue.shift();
+        let before;
+        try {
+          const { committed } = await db.ref(`v2/${item.list}/${item.id}`).transaction(current => { before = current; return added(current, item); }, undefined, false);
+          if (committed && item.list === "doses") before ? mine.updated++ : mine.added++;
+        }
+        catch (e) {
+          console.error("Not added:", e.code || e.message);
+          if (!isDenied(e) && (e.message === "disconnect" || (item.tries = (item.tries || 0) + 1) < 5)) {
+            queue.push(item); // the signal dropped part-way: try again, which is safe even if it did arrive
+            await new Promise(done => setTimeout(done, 500));
+            continue;
+          }
+          mine.refused++;
+        }
+        mine.done++;
+        updateJob();
+      }
+    };
+    await Promise.all(Array.from({ length: 20 }, worker));
+    if (goOn()) await finishJob(mine);
+    else failJob(mine, "This app is out of date, so it stopped part-way. Nothing is lost. Close it completely, open it again, and run this once more.");
+  } catch (e) {
+    console.error(e);
+    failJob(mine, "The database refused to start. Nothing has been changed.");
+  }
+  if (restoring) restoring.remove().catch(e => console.error(e)); // if this fails it runs out by itself
+}
+
+// Reads every dose back and compares it with where it came from, not just the total.
+async function finishJob(mine) {
+  const now = (await db.ref("v2").child("doses").once("value")).val() || {};
+  if (job !== mine) return;
+  mine.wrong = [];
+  mine.changedSince = 0;
+  for (const [id, { record }] of mine.found.doses) {
+    const here = own(now, id);
+    if (here && here.medId === record.medId && sameDose(here, record)) continue;
+    if (here && here.medId === record.medId && here.updatedAt > record.updatedAt) { mine.changedSince++; continue; } // edited or deleted here afterwards
+    mine.wrong.push(`${describe(record.medId, record.at, mine.found)}: ${here ? "it doesn't match" : "it's missing"}`);
+  }
+  // A delete left over from version 1, for a dose neither version has any more, has nothing left to do.
+  const exists = path => own(server.doses, path.slice(6)) || outbox.some(c => c.create && c.path === path);
+  if (mine.kind === "move" && !mine.wrong.length) changeOutbox(list => list.filter(c => !(c.uid === uid && c.edit && c.path.startsWith("doses/") && !exists(c.path))));
+  mine.stage = "done";
+  saveCopy();
+  refreshData();
+  render();
+  sendOutbox();
+}
+
+// ---- Restore and version 1 screens ----
+const JOB_TITLES = { move: "Version 1 history", restore: "Restore" };
+
+const jobRow = (label, value) => `<div class="safety-row"><span class="label">${escHtml(label)}</span><span class="value">${escHtml(value)}</span></div>`;
+
+const jobList = (heading, lines) => !lines.length ? "" : `
+  <div class="setup-banner"><strong>${escHtml(heading)}</strong>${lines.slice(0, 20).map(escHtml).join("<br>")}${lines.length > 20 ? `<br>and ${lines.length - 20} more` : ""}</div>`;
+
+function jobSummary() {
+  const { kind, found, fresh, newer, toAdd } = job;
+  const doses = [...found.doses.values()].map(item => item.record);
+  const times = doses.map(d => d.at).sort((a, b) => a - b);
+  const deleted = doses.filter(d => d.deletedAt).length;
+  const perMed = {};
+  for (const d of doses) perMed["med " + d.medId] = (perMed["med " + d.medId] || 0) + 1;
+  const kept = toAdd.filter(item => item.list === "medicines" && item.createOnly && item.record.hidden).map(item => item.id);
+  return `
+    <h2>${kind === "move" ? "Found in version 1" : "What's in this file"}</h2>
+    <p>${kind === "move" ? "Nothing has been copied yet. Version 1's own history is never changed." : "This was read on this phone only. Nothing from it has been sent or saved."}</p>
+    <div id="jobSummary" style="margin-top: 12px">
+      ${kind === "restore" ? jobRow("File", found.from) : ""}
+      ${jobRow("Doses", doses.length.toLocaleString("en-GB") + (deleted ? `, including ${deleted} deleted` : ""))}
+      ${times.length ? jobRow("First dose", fullTime(times[0])) + jobRow("Last dose", fullTime(times[times.length - 1])) : ""}
+      ${Object.entries(perMed).sort((a, b) => b[1] - a[1]).map(([key, n]) => jobRow(medName(key.slice(4), found), n.toLocaleString("en-GB"))).join("")}
+      ${jobRow("New, not in the app yet", fresh.toLocaleString("en-GB"))}
+      ${newer ? jobRow("Changed more recently in the file", newer.toLocaleString("en-GB")) : ""}
+      ${jobRow("Already in the app", (doses.length - fresh - newer).toLocaleString("en-GB"))}
+      ${found.repeats ? jobRow("Exact repeats, counted once", found.repeats.toLocaleString("en-GB")) : ""}
+    </div>
+    ${jobList(`${count(found.problems.length, "entry", "entries")} to look at`, found.problems)}
+    ${jobList("Medicines that no longer exist, kept but hidden", kept)}
+    ${kind === "restore" && el("testLabel") ? banner("This is the TEST page", "Only restore made-up doses here. To check a real backup, look at the numbers, then press Cancel.") : ""}
+    ${kind === "restore" && toAdd.length ? "<p>Restoring only adds what is missing or newer. It never removes anything. It asks you to save a backup of what's here now first.</p>" : ""}
+    <p class="form-error" id="formError" role="alert"></p>
+    ${toAdd.length ? "" : "<p>Everything in this file is already in the app.</p>"}
+    <button class="log-btn main-btn" id="jobClose" type="button">${toAdd.length ? "Cancel" : "Close"}</button>
+    ${toAdd.length ? `<button class="log-btn main-btn" id="jobConfirm" type="button" style="background: var(--salbutamol)">${kind === "move" ? "Bring them across" : "Restore"}</button>` : ""}`;
+}
+
+function jobResult() {
+  const { kind, found, wrong, changedSince, refused, added, updated } = job;
+  const total = found.doses.size;
+  const missed = found.problems.length;
+  const heading = wrong.length ? `${count(wrong.length, "dose doesn't", "doses don't")} match` : missed ? "Finished, with something to look at" : kind === "move" ? "All across" : "Restored";
+  const source = kind === "move" ? "version 1" : "the file";
+  return `
+    <h2>${heading}</h2>
+    ${wrong.length ? "" : `<p>Checked ${count(total, "dose")} one by one against ${source}: medicine, time and note. ${total === 1 ? "It's" : "They're all"} here.</p>`}
+    ${job.done === undefined ? "<p>There was nothing new to add.</p>" : `<p>Added ${count(added, "dose")}${updated ? ` and updated ${updated}` : ""}.${refused ? ` The database refused ${count(refused, "record")}.` : ""}</p>`}
+    ${changedSince ? `<p>${count(changedSince, "dose")} had been changed or deleted in the app since. ${changedSince === 1 ? "That change was" : "Those changes were"} kept.</p>` : ""}
+    ${jobList("These are not right in the app", wrong)}
+    ${wrong.length ? `<p>${kind === "move" ? "Version 1's own history hasn't changed." : "The file hasn't changed."} It's safe to run this again.</p>` : ""}
+    ${jobList(`${count(missed, "entry", "entries")} to look at`, found.problems)}
+    <button class="log-btn main-btn" id="jobClose" type="button">Done</button>`;
+}
+
+function renderJob() {
+  const body = {
+    reading: () => "<p>Reading…</p>",
+    summary: jobSummary,
+    working: () => `<h2>${job.kind === "move" ? "Bringing it across" : "Restoring"}</h2><p id="jobProgress" role="status"></p><p>Keep the app open. You can go back and log a dose. If it's interrupted, nothing is lost: just run it again.</p>`,
+    done: jobResult,
+    failed: () => `<h2>That didn't work</h2><p role="alert">${escHtml(job.message)}</p><button class="log-btn main-btn" id="jobClose" type="button">Close</button>`,
+  }[job.stage]();
+  return `
+    <div class="sub-header fade-in">
+      <button class="back-btn" id="backBtn">← Back</button>
+      <h2>${JOB_TITLES[job.kind]}</h2>
+    </div>
+    <div class="form-card" id="jobCard">${body}</div>`;
+}
+
+function bindJob() {
+  const leave = view => () => {
+    if (job && job.stage !== "working") job = null; // forgets the file
+    state.view = view;
+    render();
+  };
+  el("backBtn").addEventListener("click", leave(job.stage === "working" ? "home" : "account"));
+  if (el("jobClose")) el("jobClose").addEventListener("click", leave(job.stage === "done" ? "home" : "account"));
+  if (el("jobConfirm")) el("jobConfirm").addEventListener("click", confirmJob);
+  updateJob();
+}
+
+function updateJob() {
+  if (!job || !el("jobProgress")) return;
+  el("jobProgress").textContent = `${job.done.toLocaleString("en-GB")} of ${job.toAdd.length.toLocaleString("en-GB")}${connected ? "" : ". Waiting for a signal…"}`;
+}
+
 // ---- Render ----
 function render() {
   const app = document.getElementById("app");
   const inApp = state.screen === "app";
+  if (state.view === "job" && !job) state.view = "home";
   const name = !inApp ? state.screen : !state.profile ? "names" : state.view;
   // Anything being typed in is drawn once and then left alone. Redrawing it would
   // close the keyboard and lose what was typed or AutoFilled.
   const med = name === "log" && allMeds().find(m => m.id === state.selectedMedId);
-  const drawn = med ? "log " + med.id : name === "home" && state.showAddMed ? "add medicine " + state.newMedError : name;
+  const drawn = med ? "log " + med.id : name === "job" ? `job ${job.id} ${job.stage}` : name === "home" && state.showAddMed ? "add medicine " + state.newMedError : name;
   const same = app.dataset.screen === drawn;
+  if (name === "job" && same) return updateJob();
   app.dataset.screen = drawn;
   if (med) {
     if (!same) { app.innerHTML = renderLogView(med); attachEvents(); }
@@ -862,7 +1316,7 @@ const el = id => document.getElementById(id);
 const initials = p => p ? [p.firstName, p.surname].map(n => Array.from(n.trim())[0] || "").join("").toUpperCase() : "";
 
 function syncStatus() {
-  const online = connected && navigator.onLine !== false && allLoaded();
+  const online = isOnline();
   // Only mention waiting changes when they are really held up, not during a normal save.
   const mine = myChanges();
   const heldUp = mine.length && (!online || refused || Date.now() - mine[0].queuedAt > 5000);
@@ -1001,7 +1455,7 @@ const FORMS = {
       });
     }],
 
-  // Opened from the link in the reset email, so the new password is saved for this website.
+  // Not in use. The reset email opens Firebase's own page instead: see docs/DECISIONS.md.
   reset: () => [`
     ${title}
     <div class="form-card" id="resetCard"><p>Checking your link…</p></div>`, async () => {
@@ -1058,6 +1512,14 @@ const FORMS = {
       <h2>Your account</h2>
     </div>
     ${namesForm("Your name", user && user.email || "", state.profile)}
+    <div class="form-card">
+      <h2>History</h2>
+      <p id="backupNote" role="status">${lastBackup()}</p>
+      <button class="log-btn main-btn" id="backUpBtn" type="button">Back up</button>
+      <button class="log-btn main-btn" id="restoreBtn" type="button">Restore from a file</button>
+      <input id="restoreFile" type="file" accept=".json,application/json" aria-label="Backup file" hidden>
+      <button class="log-btn main-btn" id="moveBtn" type="button">Bring version 1 history across</button>
+    </div>
     <div class="form-card" id="signOutCard">
       <h2>Sign out</h2>
       <p>You only need to do this if someone else will use this phone.</p>
@@ -1067,7 +1529,14 @@ const FORMS = {
       el("backBtn").addEventListener("click", () => { state.view = "home"; render(); });
       bindNames();
       el("signOutBtn").addEventListener("click", askToSignOut);
+      el("backUpBtn").addEventListener("click", backUpNow);
+      const showJob = () => { state.view = "job"; render(); };
+      el("restoreBtn").addEventListener("click", () => job ? showJob() : el("restoreFile").click());
+      el("restoreFile").addEventListener("change", event => { if (event.target.files[0]) chooseFile(event.target.files[0]); });
+      el("moveBtn").addEventListener("click", () => job ? showJob() : findVersion1());
     }],
+
+  job: () => [renderJob(), bindJob],
 };
 
 const namesForm = (heading, text, names) => `
@@ -1115,7 +1584,7 @@ async function askToSignOut() {
 
 function renderHomeView() {
   const meds = allMeds();
-  let quickCards = meds.map(med => {
+  let quickCards = meds.filter(med => !med.hidden).map(med => {
     const last = getLastDose(med.id);
     const recent = dosesInLast24h(med.id);
     const atMax = med.max24h && recent.length >= med.max24h;
