@@ -90,6 +90,7 @@ Automated tests must cover each rule, both allowed and refused.
 - Signing out clears the phone's copy. If changes are still waiting, warn first. Signing out anyway keeps them on the phone, hidden, and they are saved when the same person signs in there again. They are never sent under someone else's name.
 - A change the database refuses is kept, explained, and does not hold up the others.
 - A small file beside the page, `sw.js`, keeps the page and Firebase's files on the phone so the app opens with no signal. With a signal, the newest page is always fetched first.
+- The live page and the test page each have their own `sw.js`, with their own copies. The live one sits above the test page and the mockup, so it answers for the live page only.
 - If the data was written by a newer version of the app, ask the user to close and reopen instead of writing.
 
 ## 4. Login
@@ -274,20 +275,21 @@ A dose deleted in version 1 after it was brought across is not deleted in versio
 
 - **Test database:** a separate free Firebase project, `meds-tracker-test-eu-7k2q`. Development and tests never use the live one. It has its own accounts and members list, separate from the live ones.
 - **Test address:** `/meds-tracker/test/`, using the test database, with a clear TEST label. Phone storage must be kept separate from the live app's, because both share one web address.
-- **Automated tests**, run on every pull request:
+- **Automated tests**, run on every pull request, on both the test page and the live page:
   - next-dose and warning rules, including midnight, clock changes and backdated doses
   - two phones: logging together, offline, closed while offline, signal lost mid-save
   - moving the history, using a made-up export with odd entries and at least 1,000 doses
   - backup then restore gives back exactly the same data
   - the database rules
   - signing in, names, password reset, signing out with a dose waiting, and an account that isn't a member
-  - opening the page with the website unreachable
+  - opening each page with the website unreachable, and that neither is ever shown in place of the other
+  - updating from version 1 with a dose waiting or an old copy still open, and going back
 - **By hand on an iPhone**, opened from the home screen: emoji keyboard, colour wheel, time entry, share sheet, sign-in after closing the app.
 - Test data is always made up. This repo is public.
 
 ## 11. Order of work
 
-Each step is one pull request. Steps 1 to 6 change only the test address, never the live `index.html`.
+Each step is one pull request. Only steps 4 and 7 change the live `index.html`. The others change only the test address.
 
 **Release 1: secure storage, current look**
 1. Test address, automated tests, `README.md`.
@@ -303,16 +305,23 @@ Each step is one pull request. Steps 1 to 6 change only the test address, never 
 **Later:** the iOS app, using the same database, with next-dose alerts, widgets and Apple login.
 
 ### Go-live checklist, release 1
-1. Both parents have used the test version for a few days.
-2. Fresh backup from the Firebase console, opened and checked.
-3. In the live project: turn on email login, turn off self sign-up, leave the password reset link at its standard setting, create the two accounts, add both to `/v2/members`, and set `/v2/meta/schema` to 2. Each parent enters their own password.
-4. Publish the version 2 rules.
-5. Merge, with the offline file copied beside the live page and given its own storage name, and the backup file name changed so it no longer says TEST. Both phones close and reopen the app, sign in, and show the same version number.
-6. Bring the history across and check the counts.
-7. Each parent logs a test dose, sees it on the other phone, and deletes it.
-8. Publish the complete rules, including `/medtracker`. Check version 2 still works on both phones.
 
-**To go back:** restore the previous `index.html` and rules. Doses logged since go-live are in `/v2` and must be copied over by hand, so decide quickly.
+The owner does the steps in the Firebase console, from private notes. Allow half an hour with both phones together, when no dose is due. **Until step 6 is finished, a phone on the new version does not show earlier doses, so its countdowns can't be relied on.** Go by the last dose you both remember, or an old copy.
+
+| Step | Do | To go back from here |
+|---|---|---|
+| 1 | Both parents have used the test version for a few days. | Nothing has changed. |
+| 2 | Export a fresh backup of the whole database from the Firebase console. Check it on the test page: Restore, choose the file, look at the numbers, then **Cancel**. Save a private copy of the current rules. | Nothing has changed. |
+| 3 | In the live project: turn on email login, turn off self sign-up, leave the password reset link at its standard setting, create the two accounts, add both to `/v2/members`, and set `/v2/meta/schema` to 2. Add these one at a time, and never import a file. Each parent enters their own password. | Leave it. Version 1 doesn't use any of it. |
+| 4 | Publish the version 2 rules, and check the live app as the notes say. | Put back the rules saved in step 2. |
+| 5 | Merge, and wait a few minutes. Both phones: swipe the app closed, open it, and sign in. Tap the initials: both must say **Version 2.0**. If a phone still shows the old app, wait and open it again. | Finish anything "waiting to save", then tap **Back up**. Revert the pull request, merge that, and close and reopen both phones. Version 1 opens with its own history. Doses logged in version 2 stay in `/v2` and must be typed into version 1 by hand. |
+| 6 | With both phones on 2.0, on one phone tap the initials, then **Bring version 1 history across**. Check the counts against step 2. If the other phone says "waiting to save", run it there too. | As step 5. Version 1's own history is never changed, and the copies can stay in `/v2`. |
+| 7 | Each parent logs a test dose, sees it on the other phone, and deletes it. | As step 5. |
+| 8 | Publish the complete rules, `database.rules.json`, including `/medtracker`. Check version 2 still saves on both phones. Run **Bring version 1 history across** once more: it should say there was nothing new to add. | Put the previous rules back **first**, and then as step 5. |
+
+**An old copy left open.** The two versions don't see each other's doses, so update both phones together. If a dose is logged on an old copy, it isn't lost: close that copy, reopen it, sign in, and run step 6 again.
+
+**Decide quickly about going back.** The longer version 2 is used, the more has to be typed in by hand. Going back and later returning to version 2 loses nothing: doses still waiting on a phone are kept, and step 6 can be run again.
 
 ## 12. Done means
 

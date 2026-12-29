@@ -1,5 +1,5 @@
 // Signing in, passwords, names, and who gets in.
-const { test, expect, dose, signInFor, logins, PASSWORD } = require("./helpers");
+const { test, expect, dose, signInFor, logins, PASSWORD, SITE } = require("./helpers");
 
 test.beforeAll(async () => {
   // New Firebase projects never reveal whether an email has an account. The pretend one must match.
@@ -213,7 +213,7 @@ test("signing out just after logging saves the dose first", async ({ database, n
   expect(await database.notes()).toEqual(["just now"]);
 });
 
-test("resetting a password on our own page (built, but not in use)", async ({ database, newPhone }) => {
+test("resetting a password on our own page (built, but not in use)", async ({ database, newPhone, address }) => {
   await database.fill([dose("calpol", Date.now(), "private")]);
   const phone = await newPhone();
   await phone.loseSignal();
@@ -226,12 +226,12 @@ test("resetting a password on our own page (built, but not in use)", async ({ da
   await page.getByRole("button", { name: "Email me a link" }).click();
   await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
 
-  const link = await database.resetLink(person.email);
-  await page.goto("http://localhost/meds-tracker/" + link);
+  const link = await database.resetLink(person.email, address);
+  await page.goto(SITE + link);
   await expect(page.locator("#email")).toHaveValue(person.email);
   expect(await attributes(page.locator("#email"))).toEqual({ type: "email", name: "username", autocomplete: "username", label: "Email", inForm: true });
   expect(await attributes(page.locator("#password"))).toEqual({ type: "password", name: "new-password", autocomplete: "new-password", label: "New password", inForm: true });
-  await expect(page.locator("#testLabel")).toBeVisible();
+  await expect(page.locator("#testLabel")).toHaveCount(address === "test/" ? 1 : 0);
 
   await page.locator("#password").fill("short");
   await page.getByRole("button", { name: "Save new password" }).click();
@@ -241,14 +241,14 @@ test("resetting a password on our own page (built, but not in use)", async ({ da
   await page.getByRole("button", { name: "Save new password" }).click();
 
   await expect(page.getByText("Your new password is saved.")).toBeVisible();
-  expect(page.url()).toBe("http://localhost/meds-tracker/test/"); // the used link is not left in the address
+  expect(page.url()).toBe(SITE + address); // the used link is not left in the address
   await phone.signIn({ email: person.email, password: "a-New-made-up-1" });
   await phone.synced();
   await expect(phone.row("private")).toHaveCount(1);
   expect((await signInFor(person.email, PASSWORD)).error.message).toBe("INVALID_LOGIN_CREDENTIALS");
 
   // The same link again.
-  await page.goto("http://localhost/meds-tracker/" + link);
+  await page.goto(SITE + link);
   await expect(page.getByRole("heading", { name: "This link no longer works" })).toBeVisible();
   await page.getByRole("button", { name: "Send a new link" }).click();
   await expect(page.getByRole("heading", { name: "Forgotten password" })).toBeVisible();
@@ -263,7 +263,7 @@ test("asking for a reset link does not reveal who has an account", async ({ data
   await phone.page.locator("#email").fill("nobody@example.com");
   await phone.page.getByRole("button", { name: "Email me a link" }).click();
   await expect(phone.page.getByRole("heading", { name: "Check your email" })).toBeVisible();
-  expect(await database.resetLink("nobody@example.com")).toBeUndefined();
+  expect(await database.resetLink("nobody@example.com", phone.address)).toBeUndefined();
 });
 
 test("a phone whose login has ended asks again, and keeps a waiting dose", async ({ database, newPhone }) => {
@@ -277,7 +277,7 @@ test("a phone whose login has ended asks again, and keeps a waiting dose", async
   phone.getSignal();
   phone.signedIn = true;
   phone.page = await phone.context.newPage();
-  await phone.page.goto("http://localhost/meds-tracker/test/");
+  await phone.page.goto(SITE + phone.address);
   await expect(phone.page.getByText("Please sign in again.")).toBeVisible();
   await expect(phone.page.getByText("1 waiting to save")).toBeVisible();
   expect(await phone.copy()).toBeNull();

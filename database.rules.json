@@ -1,6 +1,6 @@
 {
-  // Version 2 rules, for the TEST database. Never publish this to the live
-  // project outside the go-live steps in docs/SPEC.md.
+  // Version 2 rules. Publish them to the live project only as part of the go-live
+  // checklist in docs/SPEC.md.
   //
   // Only signed-in people marked active in /v2/members can read or write.
   // That list is kept by hand in the Firebase console and never in this repo.

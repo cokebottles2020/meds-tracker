@@ -4,8 +4,12 @@
 // and logins are the Firebase emulator on this machine, with a fresh database and
 // made-up accounts for every test. Every other address is blocked, so a test
 // cannot reach a real database or a real login.
+//
+// The live page and the test page run the same tests. `address` says which one:
+// see playwright.config.js.
 const { test: base, expect } = require("@playwright/test");
 const { randomUUID } = require("crypto");
+const http = require("http");
 const fs = require("fs");
 const path = require("path");
 
@@ -16,11 +20,17 @@ const LOGINS = "http://127.0.0.1:9099";
 const PROJECT = "demo-meds-tracker";
 const PASSWORD = "made-up-Password-1";
 const HOUR = 3600000;
+const PAGES = {
+  "test/": { file: "test/index.html", storage: "medtracker-test", cache: "medtracker-test-page", apiKey: "made-up-test" },
+  "": { file: "index.html", storage: "medtracker", cache: "medtracker-live-page", apiKey: "made-up-live" },
+};
+const VERSION_1 = "tests/version-1.txt"; // the live page before go-live. Not .html, so the website never runs it
+const readFile = file => fs.readFileSync(path.join(ROOT, file), "utf8");
 
 // Points a page at the emulator. Fails if the page's settings have moved, so a
 // page can never be tested with its real database address left in.
-function pointAtEmulator(html, ns) {
-  for (const [key, value] of [["apiKey", "made-up"], ["projectId", PROJECT], ["databaseURL", `ws://${EMULATOR}?ns=${ns}`]]) {
+function pointAtEmulator(html, ns, apiKey) {
+  for (const [key, value] of [["apiKey", apiKey], ["projectId", PROJECT], ["databaseURL", `ws://${EMULATOR}?ns=${ns}`]]) {
     const setting = new RegExp(`(\\b${key}:\\s*)"[^"]*"`, "g");
     if ((html.match(setting) || []).length !== 1) throw new Error(`Expected one ${key} setting in the page`);
     html = html.replace(setting, `$1"${value}"`);
@@ -44,7 +54,7 @@ class Database {
     return fetch(`http://${EMULATOR}/${where}.json?ns=${this.ns}${auth}`, { method, headers: admin && !token ? owner : {}, body: body === undefined ? undefined : JSON.stringify(body) });
   }
   async start() {
-    const rules = fs.readFileSync(path.join(ROOT, "database.rules.json"), "utf8");
+    const rules = readFile("database.rules.json");
     const res = await fetch(`http://${EMULATOR}/.settings/rules.json?ns=${this.ns}`, { method: "PUT", headers: owner, body: rules });
     if (!res.ok) throw new Error("Rules were refused: " + await res.text());
     // Sets this up the way the owner does in the Firebase console.
@@ -78,17 +88,19 @@ class Database {
     return status < 300;
   }
   // The link that would be in the latest password reset email, as Firebase will send it.
-  async resetLink(email) {
+  async resetLink(email, address) {
     const { oobCodes } = await logins(`emulator/v1/projects/${PROJECT}/oobCodes`);
     const latest = oobCodes.filter(c => c.email === email && c.requestType === "PASSWORD_RESET").pop();
-    return latest && `test/?mode=resetPassword&oobCode=${latest.oobCode}&apiKey=made-up&lang=en`;
+    return latest && `${address}?mode=resetPassword&oobCode=${latest.oobCode}&apiKey=made-up&lang=en`;
   }
 }
 
 class Phone {
-  constructor(context, ns, person) {
+  constructor(context, ns, person, address) {
     this.context = context;
-    this.ns = ns;
+    this.address = address;
+    this.databases = { "test/": ns, "": ns };
+    this.files = { "test/": PAGES["test/"].file, "": PAGES[""].file }; // what the website has at each address
     this.person = person;
     this.signal = "on"; // on | off | "no replies"
     this.sockets = new Set();
@@ -109,11 +121,9 @@ class Phone {
       return response && this.signal === "on" ? route.fulfill({ response }) : route.abort("internetdisconnected");
     }
     if (url.startsWith(SITE)) {
-      let file = url.slice(SITE.length).split(/[?#]/)[0];
-      if (file === "" || file.endsWith("/")) file += "index.html";
-      if (!["index.html", "test/index.html"].includes(file)) return route.fulfill({ status: 404 });
-      const html = fs.readFileSync(path.join(ROOT, file), "utf8");
-      return route.fulfill({ contentType: "text/html; charset=utf-8", body: pointAtEmulator(html, this.ns) });
+      const address = url.slice(SITE.length).split(/[?#]/)[0];
+      if (!(address in PAGES)) return route.fulfill({ status: 404 });
+      return route.fulfill({ contentType: "text/html; charset=utf-8", body: pointAtEmulator(readFile(this.files[address]), this.databases[address], PAGES[address].apiKey) });
     }
     const sdk = url.match(/^https:\/\/www\.gstatic\.com\/firebasejs\/([\d.]+)\/(firebase-[a-z-]+\.js)$/);
     if (sdk) {
@@ -148,10 +158,11 @@ class Phone {
   getSignal() { this.signal = "on"; }
 
   // Opens the page. The first time, signs in the way a person would.
-  async open(where = "test/") {
+  async open() {
     this.page = await this.context.newPage();
-    await this.page.goto(SITE + where);
-    if (where !== "test/" || this.signal !== "on") return;
+    await this.page.goto(SITE + this.address);
+    if (this.files[this.address] === VERSION_1) return; // it has no login
+    if (this.signal !== "on") return;
     if (!this.signedIn) await this.signIn();
     await this.synced();
   }
@@ -163,8 +174,10 @@ class Phone {
   }
   async synced() { await expect(this.status()).toHaveText("Synced"); }
   status() { return this.page.locator(".hero p"); }
-  waiting() { return this.page.evaluate(() => JSON.parse(localStorage.getItem("medtracker-test-v2-outbox") || "[]").length); }
-  copy() { return this.page.evaluate(() => localStorage.getItem("medtracker-test-v2-copy")); }
+  // What the page keeps on the phone under one of its names.
+  kept(name) { return this.page.evaluate(key => localStorage.getItem(key), PAGES[this.address].storage + name); }
+  async waiting() { return JSON.parse(await this.kept("-v2-outbox") || "[]").length; }
+  copy() { return this.kept("-v2-copy"); }
 
   tile(medId) { return this.page.locator(`[data-med="${medId}"]`); }
   row(note) { return this.page.locator(".log-row", { has: this.page.locator(".log-note", { hasText: new RegExp(`^${note}$`) }) }); }
@@ -181,13 +194,87 @@ class Phone {
   }
 }
 
+// A real web server that can be switched off, for the part that keeps the pages on
+// the phone (sw.js), which only runs with one. One browser, so one phone.
+class Website {
+  constructor(databases) {
+    this.databases = databases; // the database behind each address
+    this.files = { "test/": PAGES["test/"].file, "": PAGES[""].file, "sw.js": "sw.js", "test/sw.js": "test/sw.js", "docs/design-lab.html": "docs/design-lab.html" };
+    this.version = "first"; // shown in each page's title, to tell an old copy from a new one
+    this.signal = true;
+    this.sockets = new Set();
+    this.asked = []; // every address the phone has asked for
+  }
+  async start(browser) {
+    this.server = http.createServer((req, res) => this.reply(req, res));
+    await this.listen(0);
+    this.port = this.server.address().port;
+    this.context = await browser.newContext({ permissions: ["local-network-access"] });
+    await this.context.route(/googleapis\.com/, async route => {
+      const url = route.request().url();
+      if (!this.signal || url.includes("fonts")) return route.abort();
+      return route.fulfill({ response: await route.fetch({ url: `${LOGINS}/${url.slice("https://".length)}` }) });
+    });
+    await this.context.routeWebSocket(/.*/, ws => {
+      if (!this.signal || new URL(ws.url()).host !== EMULATOR) return ws.close();
+      ws.connectToServer();
+      this.sockets.add(ws);
+    });
+  }
+  listen(port) { return new Promise(done => this.server.listen(port, "127.0.0.1", done)); }
+  reply(req, res) {
+    const where = new URL(req.url, "http://localhost").pathname;
+    this.asked.push(where);
+    // Firebase's files come from here too, so they go when the signal does.
+    const local = text => text.replaceAll(/https:\/\/www\.gstatic\.com\/firebasejs\/[\d.]+\//g, "/firebasejs/").replace("/^https:\\/\\/www\\.gstatic\\.com\\/firebasejs\\//", "/\\/firebasejs\\//");
+    const send = (type, body) => { res.setHeader("Content-Type", type); res.end(body); };
+    const address = where.slice("/meds-tracker/".length);
+    const file = where.startsWith("/meds-tracker/") && this.files[address];
+    if (/^\/firebasejs\/firebase-[a-z-]+\.js$/.test(where)) return send("text/javascript", readFile("node_modules/firebase/" + path.basename(where)));
+    if (!file) { res.statusCode = 404; return res.end(); }
+    if (file.endsWith(".js")) return send("text/javascript", local(readFile(file)));
+    if (!(address in PAGES)) return send("text/html; charset=utf-8", readFile(file));
+    const html = local(pointAtEmulator(readFile(file), this.databases[address], PAGES[address].apiKey));
+    send("text/html; charset=utf-8", html.replace("</title>", ` ${this.version}</title>`));
+  }
+  async loseSignal() {
+    this.signal = false;
+    await Promise.all([...this.sockets].map(ws => ws.close().catch(() => {})));
+    this.sockets.clear();
+    this.server.closeAllConnections();
+    await new Promise(done => this.server.close(done));
+  }
+  async getSignal() { this.signal = true; await this.listen(this.port); }
+  async open(address) {
+    const page = await this.context.newPage();
+    await page.goto(`http://localhost:${this.port}/meds-tracker/${address}`);
+    return page;
+  }
+  // The files kept on the phone by one of the pages.
+  async stored(page, address) {
+    return page.evaluate(async name => (await caches.has(name)) ? (await (await caches.open(name)).keys()).map(r => new URL(r.url).pathname).sort() : [], PAGES[address].cache);
+  }
+  async stop() {
+    await this.context.close();
+    this.server.closeAllConnections();
+    this.server.close();
+  }
+}
+
 const test = base.extend({
+  address: ["test/", { option: true }],
+  website: async ({ browser, database }, use) => {
+    const website = new Website({ "test/": database.ns, "": database.ns });
+    await website.start(browser);
+    await use(website);
+    await website.stop();
+  },
   database: async ({}, use) => {
     const database = new Database();
     await database.start();
     await use(database);
   },
-  newPhone: async ({ browser, database }, use) => {
+  newPhone: async ({ browser, database, address }, use) => {
     const phones = [];
     await use(async ({ now, as } = {}) => {
       const context = await browser.newContext({
@@ -197,7 +284,7 @@ const test = base.extend({
         permissions: ["local-network-access"], // lets the page reach the emulator on this machine
       });
       if (now) await context.clock.setFixedTime(new Date(now));
-      const phone = new Phone(context, database.ns, as || database.people[phones.length % 2]);
+      const phone = new Phone(context, database.ns, as || database.people[phones.length % 2], address);
       await phone.start();
       phones.push(phone);
       return phone;
@@ -214,4 +301,4 @@ const dose = (medId, time, note = "", extra = {}) => {
   return { id: "madeup-" + ++count, medId, at, note, by: "someone", createdAt: at, updatedAt: at, updatedBy: "someone", ...extra };
 };
 
-module.exports = { test, expect, dose, signInFor, logins, pointAtEmulator, HOUR, PASSWORD, ROOT, SITE };
+module.exports = { test, expect, dose, signInFor, logins, Database, PAGES, VERSION_1, HOUR, PASSWORD, ROOT, SITE };

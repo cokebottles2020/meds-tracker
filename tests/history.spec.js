@@ -1,5 +1,5 @@
 // Bringing version 1's history across, Back up and Restore.
-const { test, expect, dose, SITE, HOUR } = require("./helpers");
+const { test, expect, dose, PAGES, HOUR } = require("./helpers");
 const fs = require("fs");
 
 const DAY = 24 * HOUR;
@@ -143,7 +143,7 @@ test("closing the app, going back or signing out forgets the file", async ({ dat
   expect(await database.allDoses()).toEqual([]);
 });
 
-test("the summary gives the numbers to check", async ({ database, newPhone }) => {
+test("the summary gives the numbers to check", async ({ newPhone, address }) => {
   const phone = await newPhone();
   await phone.open();
   await choose(phone, { medtracker: { logs: [...manyDoses(1000), v1Dose("custom-1790000000000", start - DAY)], customMeds: [v1Med()] } });
@@ -157,7 +157,7 @@ test("the summary gives the numbers to check", async ({ database, newPhone }) =>
   await expect(value(phone, "Made up syrup")).toHaveText("1");
   await expect(value(phone, "New, not in the app yet")).toHaveText("1,001");
   await expect(value(phone, "Already in the app")).toHaveText("0");
-  await expect(card(phone)).toContainText("Only restore made-up doses here");
+  await expect(card(phone).getByText("Only restore made-up doses here")).toHaveCount(address === "test/" ? 1 : 0);
 });
 
 test("files that aren't backups are explained, and typed text in one is never run", async ({ database, newPhone }) => {
@@ -345,13 +345,13 @@ test("signal lost and found again part-way carries on by itself, and the other p
   for (const phone of [a, b]) await expect(phone.page.locator(".log-row")).toHaveCount(401);
 });
 
-test("a delete left over from version 1 is applied once its dose is across, and dropped if there is no such dose", async ({ database, newPhone }) => {
+test("a delete left over from version 1 is applied once its dose is across, and dropped if there is no such dose", async ({ database, newPhone, address }) => {
   const logs = manyDoses(2);
   await database.put("medtracker", { logs });
   const queuedAt = Date.now() - HOUR;
   const phone = await newPhone();
-  await phone.context.addInitScript(value => { if (!sessionStorage.seeded) { sessionStorage.seeded = 1; localStorage.setItem("medtracker-test-outbox", value); } },
-    JSON.stringify([{ queuedAt, type: "deleteLog", id: logs[0].id }, { queuedAt, type: "deleteLog", id: "already-gone" }]));
+  await phone.context.addInitScript(([key, value]) => { if (!sessionStorage.seeded) { sessionStorage.seeded = 1; localStorage.setItem(key, value); } },
+    [PAGES[address].storage + "-outbox", JSON.stringify([{ queuedAt, type: "deleteLog", id: logs[0].id }, { queuedAt, type: "deleteLog", id: "already-gone" }])]);
   await phone.loseSignal();
   await phone.open();
   phone.getSignal();
@@ -382,7 +382,7 @@ async function mixedHistory(database) {
 }
 const history = async database => { const { doses, medicines, profiles } = await database.get("v2"); return { doses, medicines, profiles }; };
 
-test("a backup restores to an empty database exactly", async ({ database, newPhone }) => {
+test("a backup restores to an empty database exactly", async ({ database, newPhone, address }) => {
   await mixedHistory(database);
   const before = await history(database);
   const phone = await newPhone();
@@ -393,7 +393,7 @@ test("a backup restores to an empty database exactly", async ({ database, newPho
   await press(phone, "Back up");
   await expect(phone.page.locator("#backupNote")).toHaveText("Backed up 5 doses, including 1 deleted.");
   const [backup] = await shared(phone);
-  expect(backup.name).toMatch(/^meds-tracker-TEST-backup-\d{4}-\d\d-\d\d-\d{4}\.json$/);
+  expect(backup.name).toMatch(address === "test/" ? /^meds-tracker-TEST-backup-\d{4}-\d\d-\d\d-\d{4}\.json$/ : /^meds-tracker-backup-\d{4}-\d\d-\d\d-\d{4}\.json$/);
   expect(backup.type).toBe("application/json");
 
   // Everything lost, including the other parent's name.
