@@ -17,7 +17,7 @@ Two parents log a child's medicine on their iPhones. The app shows what was give
 3. **Editing may take extra taps.** It must not add clutter to the home screen.
 4. **The history list stays compact.** One line per dose.
 5. **The app never blocks logging.** It warns, then lets a parent record what really happened.
-6. **Simple to run.** One HTML file, no framework, no build step, free hosting.
+6. **Simple to run.** One HTML file plus the small offline file, no framework, no build step, free hosting.
 
 Not included: more than one child, more than two users, Apple or Google login, notifications, working out how much medicine to give.
 
@@ -57,7 +57,9 @@ Version 2 lives beside version 1 in the same Realtime Database.
 | `deletedAt` | Blank unless the dose has been deleted |
 | `source` | `"v1"` for imported doses, otherwise blank |
 
-New doses use the same style of ID as version 1. Built-in medicines keep their IDs: `calpol`, `nurofen`, `antibiotics`, `salbutamol`.
+Blank fields are left out of the record. New doses use the same style of ID as version 1. Built-in medicines keep their IDs: `calpol`, `nurofen`, `antibiotics`, `salbutamol`. Their starting values are in the app, and a record with the same ID in the database replaces them.
+
+Until the dose card in step 5, the single "Note" box is saved in `note` and `amount` is left out.
 
 ### Database rules
 
@@ -69,6 +71,9 @@ Keep these in `database.rules.json`. The two user IDs are added in the Firebase 
 - `/v2/members` and `/v2/meta` cannot be written from the app.
 - Records are checked for required fields, field types and sensible lengths. `at` cannot be more than 5 minutes in the future.
 - `/medtracker` is read-only, and only for members.
+- `by`, `medId` and `createdAt` never change once a dose is saved. `by` and `updatedBy` must be the person signed in.
+- A change older than the one stored is refused, so the later edit wins whatever order they arrive in.
+- Imported doses (`by: "imported"`, `source: "v1"`) are refused until step 3, which adds what importing and restoring need.
 
 Automated tests must cover each rule, both allowed and refused.
 
@@ -79,7 +84,9 @@ Automated tests must cover each rule, both allowed and refused.
 - Keep a copy of the latest data on the phone, so the app opens with its history and correct countdowns when there is no signal. Show "Offline, last synced 14:05".
 - Show "1 waiting to save" only when a save is really held up.
 - If both parents edit the same dose, the later edit wins. Edits to different doses never affect each other.
-- Signing out clears the phone's copy. If changes are still waiting, warn first.
+- Signing out clears the phone's copy. If changes are still waiting, warn first. Signing out anyway keeps them on the phone, hidden, and they are saved when the same person signs in there again. They are never sent under someone else's name.
+- A change the database refuses is kept, explained, and does not hold up the others.
+- A small file beside the page, `sw.js`, keeps the page and Firebase's files on the phone so the app opens with no signal. With a signal, the newest page is always fetched first.
 - If the data was written by a newer version of the app, ask the user to close and reopen instead of writing.
 
 ## 4. Login
@@ -89,8 +96,24 @@ Automated tests must cover each rule, both allowed and refused.
 - After the first sign-in, ask for first name and surname. Both are required and can be changed in Settings.
 - Show the person's **initials**, such as "JB". If two members have the same initials, show first names instead. Work the initials out from the stored names, so a correction applies to past doses too.
 - Names stay in the database, never in the repo.
-- "Forgotten password" sends Firebase's reset email.
 - Someone signed in but not on the members list sees "This account doesn't have access" and no data.
+- If a login ends by itself, for example after a password reset, the phone asks for it again and keeps any waiting doses.
+- A round button with the person's initials, top right, opens their name, sign out and the version number. Step 5 moves these into Settings.
+
+**iPhone's Passwords app**
+- Sign-in is a real form: email is `autocomplete="username"` and password is `current-password`. Both have visible labels. Pasting always works, and a button shows or hides the password.
+- Forms, here and everywhere else in the app, are never redrawn while someone is filling them in, because that would wipe what was typed or AutoFilled.
+- First name and surname use `given-name` and `family-name`.
+
+**Forgotten password**
+- Firebase sends the email. Its link opens our own page, at the app's address, so the new password is saved for the right website.
+- That page shows the email as `username` and asks once for a `new-password`, so iPhone can suggest one and update the right entry.
+- The link works once. A used or expired link offers to send another.
+- The screens never reveal whether an email address has an account.
+- The link opens in Safari, which keeps its own login. The page says to go back to the Home Screen app to sign in.
+
+**Test and live logins share one web address**, so the Passwords app lists them under the same website. Use a different email address for the test account, or saving one password will replace the other.
+
 - Apple login can be added with the iOS app without changing any stored data.
 
 ## 5. Dose limits and countdowns
@@ -106,7 +129,7 @@ These are starting values and can be edited. Limits differ for some babies, and 
 
 **Next dose time** is the later of:
 - the last dose plus the gap
-- if the maximum has been reached, the time the 24-hour count drops back below it
+- if the maximum has been reached, the time the 24-hour count drops back below it. If it has been passed, that means waiting for more than one dose to drop out
 
 If neither applies, show "No wait". A 24-hour period means the 24 hours before a given moment, not a calendar day. A dose given exactly 24 hours earlier no longer counts.
 
@@ -240,7 +263,7 @@ Doses for a medicine that no longer exists are still brought across, and a hidde
 
 ## 10. Testing
 
-- **Test database:** a separate free Firebase project, `meds-tracker-test-eu-7k2q`. Development and tests never use the live one. Until step 2 adds logins it is open to anyone with the address, and its rules accept only plain doses and medicines.
+- **Test database:** a separate free Firebase project, `meds-tracker-test-eu-7k2q`. Development and tests never use the live one. It has its own accounts and members list, separate from the live ones.
 - **Test address:** `/meds-tracker/test/`, using the test database, with a clear TEST label. Phone storage must be kept separate from the live app's, because both share one web address.
 - **Automated tests**, run on every pull request:
   - next-dose and warning rules, including midnight, clock changes and backdated doses
@@ -248,6 +271,8 @@ Doses for a medicine that no longer exists are still brought across, and a hidde
   - moving the history, using a made-up export with odd entries and at least 1,000 doses
   - backup then restore gives back exactly the same data
   - the database rules
+  - signing in, names, password reset, signing out with a dose waiting, and an account that isn't a member
+  - opening the page with the website unreachable
 - **By hand on an iPhone**, opened from the home screen: emoji keyboard, colour wheel, time entry, share sheet, sign-in after closing the app.
 - Test data is always made up. This repo is public.
 
@@ -271,9 +296,9 @@ Each step is one pull request. Steps 1 to 6 change only the test address, never 
 ### Go-live checklist, release 1
 1. Both parents have used the test version for a few days.
 2. Fresh backup from the Firebase console, opened and checked.
-3. In the live project: turn on email login, create the two accounts, add both to `/v2/members`. Each parent enters their own password.
+3. In the live project: turn on email login, turn off self sign-up, point the password reset email at the live address, create the two accounts, add both to `/v2/members`, and set `/v2/meta/schema` to 2. Each parent enters their own password.
 4. Publish the version 2 rules.
-5. Merge. Both phones close and reopen the app, sign in, and show the same version number.
+5. Merge, with the offline file copied beside the live page and given its own storage name. Both phones close and reopen the app, sign in, and show the same version number.
 6. Bring the history across and check the counts.
 7. Each parent logs a test dose, sees it on the other phone, and deletes it.
 8. Publish the complete rules, including `/medtracker`. Check version 2 still works on both phones.
@@ -297,3 +322,5 @@ Each step is one pull request. Steps 1 to 6 change only the test address, never 
 | Medicine colours across themes | One colour per medicine, with a fixed strength rule per theme |
 | Shared ingredients | Not included. Limits are counted per medicine, so another product containing paracetamol does **not** count towards Calpol's limit |
 | Who logged a dose | First name and surname collected once, shown as initials when a dose is opened |
+| Password reset | On our own page, so the new password is saved for the right website |
+| Signing out with doses waiting | Warn, then keep them on the phone for that person's next sign-in |

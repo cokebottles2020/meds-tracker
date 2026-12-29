@@ -1,5 +1,5 @@
 // The test address and the live app share one web address, so check they cannot mix.
-const { test, expect, dose, ROOT } = require("./helpers");
+const { test, expect, ROOT } = require("./helpers");
 const fs = require("fs");
 const path = require("path");
 
@@ -37,39 +37,34 @@ test("doses waiting on the phone never cross between the two", async ({ database
   expect(liveOutbox).toContain("live dose");
   await phone.page.close();
 
+  phone.getSignal();
   await phone.open("test/");
   await expect(phone.row("live dose")).toHaveCount(0);
   await phone.log("nurofen", "test dose");
-  await phone.page.close();
-
-  phone.getSignal();
-  await phone.open("test/");
-  await expect.poll(async () => (await database.logs()).map(l => l.note)).toEqual(["test dose"]);
+  await expect.poll(() => database.notes()).toEqual(["test dose"]);
+  await phone.page.locator("#accountBtn").click();
+  await phone.page.getByRole("button", { name: "Sign out" }).click();
+  await expect(phone.page.locator("#signInForm")).toBeVisible();
   expect(await phone.page.evaluate(() => localStorage.getItem("medtracker-outbox"))).toBe(liveOutbox);
 });
 
-test("typed text is shown as text, never run as code", async ({ newPhone }) => {
+test("typed text is shown as text, never run as code", async ({ database, newPhone }) => {
+  const code = '"><img src=x onerror="window.hacked=1">';
+  await database.put("v2/medicines/custom-1", { name: code, emoji: code, colour: code, updatedAt: 1, updatedBy: "x" }); // as if the rules had failed
   const phone = await newPhone();
   await phone.open();
-  await phone.log("calpol", '<img src=x onerror="window.hacked=1">');
-  await expect(phone.page.locator(".log-note")).toHaveText('<img src=x onerror="window.hacked=1">');
+  await phone.log("calpol", code);
+  await expect(phone.page.locator(".log-note")).toHaveText(code);
+  await phone.tile("custom-1").click();
+  await phone.page.locator("#doseNoteInput").fill(code);
+  await phone.page.evaluate(() => { el("app").dataset.screen = ""; render(); }); // draw it again from scratch
+  await expect(phone.page.locator("#doseNoteInput")).toHaveValue(code);
+  await phone.page.locator("#logDoseBtn").click();
+  await phone.page.locator("#addMedBtn").click();
+  await phone.page.locator("#newMedName").fill(code);
+  await phone.page.locator("#cancelAddMed").click();
+  await phone.page.locator("#addMedBtn").click();
+  await expect(phone.page.locator("#newMedName")).toHaveValue(code);
+  await expect(phone.page.locator("#app img")).toHaveCount(0);
   expect(await phone.page.evaluate(() => window.hacked)).toBeUndefined();
-});
-
-test("the test database accepts only plain doses and medicines", async ({ database }) => {
-  const good = dose("calpol", Date.now(), "5ml");
-  const med = { id: "custom-1", name: "Made up", color: "#8B5CF6", icon: "💊", maxIn24h: 2 };
-  const allowed = 200, refused = 401;
-  expect(await database.writeAsAnyone("medtracker", { logs: [good], customMeds: [med] })).toBe(allowed);
-  expect(await database.writeAsAnyone("somewhere-else", { a: 1 })).toBe(refused);
-  for (const bad of [
-    { logs: [{ ...good, id: '"><script>' }] },
-    { logs: [{ ...good, medId: '"><script>' }] },
-    { logs: [{ ...good, time: "yesterday" }] },
-    { logs: [{ ...good, extra: 1 }] },
-    { customMeds: [{ ...med, color: 'red"><script>' }] },
-    { customMeds: [{ ...med, icon: "<script>" }] },
-    { other: 1 },
-  ]) expect(await database.writeAsAnyone("medtracker", bad), JSON.stringify(bad)).toBe(refused);
-  expect(await database.logs()).toEqual([good]);
 });
